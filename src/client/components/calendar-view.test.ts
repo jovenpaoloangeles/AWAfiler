@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Entry } from "@/lib/api";
-import { buildCalendarCells, getDayBorder } from "./calendar-view";
+import { addMonths, buildCalendarCells, getDayBorder } from "./calendar-view";
 
 const e = (status: Entry["status"]) => ({ status }) as Entry;
 
@@ -20,4 +20,11 @@ test("buildCalendarCells spans 42 days including adjacent-month padding", () => 
   const nov = buildCalendarCells(2026, 10);
   expect(nov[0].dateStr).toBe("2026-11-01");
   expect(nov[41].dateStr).toBe("2026-12-12");
+});
+
+test("addMonths crosses year boundaries by one month and does not mutate", () => {
+  const dec = new Date(2026, 11, 1);
+  expect(addMonths(dec, 1)).toEqual(new Date(2027, 0, 1));
+  expect(addMonths(new Date(2027, 0, 1), -1)).toEqual(dec);
+  expect(dec).toEqual(new Date(2026, 11, 1));
 });

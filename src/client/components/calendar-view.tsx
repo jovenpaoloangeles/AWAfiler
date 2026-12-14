@@ -58,6 +58,11 @@ function getFirstDayOfWeek(year: number, month: number): number {
   return new Date(year, month, 1).getDay();
 }
 
+/** First day of the month `delta` months away. */
+export function addMonths(date: Date, delta: number): Date {
+  return new Date(date.getFullYear(), date.getMonth() + delta, 1);
+}
+
 type DayBorder = "none" | "planned" | "draft" | "finalized" | "mixed";
 
 // Planned uses a dashed bar drawn by ::before, so the cell's other borders stay solid.
@@ -149,8 +154,9 @@ export function buildCalendarCells(year: number, month: number) {
 export function CalendarView() {
   const today = new Date();
   const todayStr = formatDateStr(today.getFullYear(), today.getMonth(), today.getDate());
-  const [viewYear, setViewYear] = useState(today.getFullYear());
-  const [viewMonth, setViewMonth] = useState(today.getMonth());
+  const [viewDate, setViewDate] = useState(today);
+  const viewYear = viewDate.getFullYear();
+  const viewMonth = viewDate.getMonth();
   const [syncOpen, setSyncOpen] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [selectedEntry, setSelectedEntry] = useState<Entry | null>(null);
@@ -234,31 +240,9 @@ export function CalendarView() {
     return map;
   }, [entries]);
 
-  const goToPrevMonth = useCallback(() => {
-    setViewMonth((m) => {
-      if (m === 0) {
-        setViewYear((y) => y - 1);
-        return 11;
-      }
-      return m - 1;
-    });
-  }, []);
-
-  const goToNextMonth = useCallback(() => {
-    setViewMonth((m) => {
-      if (m === 11) {
-        setViewYear((y) => y + 1);
-        return 0;
-      }
-      return m + 1;
-    });
-  }, []);
-
-  const goToToday = useCallback(() => {
-    const now = new Date();
-    setViewYear(now.getFullYear());
-    setViewMonth(now.getMonth());
-  }, []);
+  const goToPrevMonth = useCallback(() => setViewDate((d) => addMonths(d, -1)), []);
+  const goToNextMonth = useCallback(() => setViewDate((d) => addMonths(d, 1)), []);
+  const goToToday = useCallback(() => setViewDate(new Date()), []);
 
   // Days with entries open the form; empty and leave days open the quick menu instead.
   const openFirstEntry = useCallback((entry: Entry) => {
