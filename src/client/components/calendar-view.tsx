@@ -26,6 +26,8 @@ import { useEntries } from "@/hooks/use-entries";
 import { api, type Entry } from "@/lib/api";
 import { wellnessUsed, wellnessWarnings } from "@/lib/leave";
 import { EntryForm } from "@/components/entry-form";
+import { PeriodStrip } from "@/components/period-strip";
+import { nextBlank, type Period } from "@/lib/period";
 import { ErpSyncDialog } from "@/components/erp-sync-dialog";
 
 const ERP_ENABLED = import.meta.env.VITE_ERP_ENABLED === "true";
@@ -159,6 +161,8 @@ export function CalendarView() {
   const [formOpen, setFormOpen] = useState(false);
   const [selectedEntry, setSelectedEntry] = useState<Entry | null>(null);
   const [defaultDate, setDefaultDate] = useState<string | null>(null);
+  // Set while "Fill next" is walking through a period
+  const [fillPeriod, setFillPeriod] = useState<Period | null>(null);
 
   const calendarCells = useMemo(() => buildCalendarCells(viewYear, viewMonth), [viewYear, viewMonth]);
   // Load the whole visible grid, not just the month: padding days are clickable too.
@@ -311,8 +315,32 @@ export function CalendarView() {
     setFormOpen(false);
     setSelectedEntry(null);
     setDefaultDate(null);
+    setFillPeriod(null);
     refetch();
   }, [refetch]);
+
+  const startFill = useCallback(
+    (period: Period, first: Entry) => {
+      setFillPeriod(period);
+      openFirstEntry(first);
+    },
+    [openFirstEntry]
+  );
+
+  const handleSaved = useCallback(() => {
+    // Read storage again: the entry just saved may still be blank, so move past it.
+    const next =
+      fillPeriod && selectedEntry
+        ? nextBlank(api.getEntries(fillPeriod), fillPeriod, todayStr, selectedEntry)
+        : null;
+    if (next) {
+      setSelectedEntry(next);
+      refetch();
+      return;
+    }
+    if (fillPeriod) toast.success(`That was the last day to fill in ${fillPeriod.label}`);
+    handleFormClose();
+  }, [fillPeriod, selectedEntry, todayStr, refetch, handleFormClose]);
 
 
   const isToday = (dateStr: string) => dateStr === todayStr;
@@ -390,6 +418,13 @@ export function CalendarView() {
         </div>
 
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-border px-6 py-2 text-sm">
+          <PeriodStrip
+            entries={entries}
+            year={viewYear}
+            month={viewMonth}
+            today={todayStr}
+            onFill={startFill}
+          />
           <span
             className={`ml-auto ${
               wellnessCount > wellnessLimit ? "font-medium text-amber-700 dark:text-amber-400" : "text-muted-foreground"
@@ -601,6 +636,7 @@ export function CalendarView() {
         <EntryForm
           open={formOpen}
           onClose={handleFormClose}
+          onSaved={handleSaved}
           entry={selectedEntry}
           defaultDate={defaultDate}
         />
