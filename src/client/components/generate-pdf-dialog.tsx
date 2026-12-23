@@ -21,7 +21,8 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { api, getExportWarnings } from "@/lib/api";
 import { UnfilledWarning } from "@/components/unfilled-warning";
-import { generatePdf } from "@/lib/generate-pdf";
+import { saveFile } from "@/lib/backup";
+import { buildPdf } from "@/lib/generate-pdf";
 
 const MONTH_NAMES = [
   "January", "February", "March", "April", "May", "June",
@@ -122,7 +123,24 @@ export function GeneratePdfDialog({
     return null;
   }, [mode, selectedPreset, customStart, customEnd, presets]);
 
-  useEffect(() => setUnfilledDates(null), [selectedRange, open]);
+  const [preview, setPreview] = useState<{ blob: Blob; filename: string; url: string } | null>(null);
+
+  useEffect(() => {
+    setUnfilledDates(null);
+    setPreview(null);
+  }, [selectedRange, open]);
+
+  // Free the preview's memory when it's replaced or closed
+  useEffect(() => {
+    if (preview) return () => URL.revokeObjectURL(preview.url);
+  }, [preview]);
+
+  const handleDownload = () => {
+    if (!preview) return;
+    saveFile(preview.blob, preview.filename);
+    toast.success("PDF downloaded");
+    onOpenChange(false);
+  };
 
   const handleGenerate = useCallback(async (skipUnfilledCheck = false) => {
     if (!selectedRange) return;
@@ -146,19 +164,21 @@ export function GeneratePdfDialog({
       }
 
       setUnfilledDates(null);
-      await generatePdf(entries, profile, selectedRange.label);
-      toast.success("PDF generated successfully!");
-      onOpenChange(false);
+      const pdf = await buildPdf(entries, profile, selectedRange.label);
+      setPreview({ ...pdf, url: URL.createObjectURL(pdf.blob) });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to generate PDF");
     } finally {
       setGenerating(false);
     }
-  }, [selectedRange, onOpenChange]);
+  }, [selectedRange]);
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right">
+      <SheetContent
+        side="right"
+        className={preview ? "data-[side=right]:w-full data-[side=right]:sm:max-w-3xl" : undefined}
+      >
         <SheetHeader>
           <SheetTitle>Generate PDF Report</SheetTitle>
           <SheetDescription>
@@ -166,7 +186,31 @@ export function GeneratePdfDialog({
           </SheetDescription>
         </SheetHeader>
 
-        <div className="flex flex-col gap-5 px-4">
+        {preview && (
+          <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-4">
+            <object
+              data={preview.url}
+              type="application/pdf"
+              aria-label="Report preview"
+              className="min-h-0 w-full flex-1 rounded-md border border-border"
+            >
+              <p className="p-4 text-sm text-muted-foreground">
+                This browser can't show PDFs here. Download the report to check it.
+              </p>
+            </object>
+            <div className="flex gap-2">
+              <Button variant="outline" className="flex-1" onClick={() => setPreview(null)}>
+                Back
+              </Button>
+              <Button className="flex-1" onClick={handleDownload}>
+                <FileDown className="size-4" />
+                Download
+              </Button>
+            </div>
+          </div>
+        )}
+
+        <div className={preview ? "hidden" : "flex flex-col gap-5 px-4"}>
           {/* Mode toggle */}
           <div className="flex gap-2">
             <Button
@@ -244,7 +288,7 @@ export function GeneratePdfDialog({
           {unfilledDates ? (
             <UnfilledWarning
               warnings={unfilledDates}
-              confirmLabel="Generate anyway"
+              confirmLabel="Preview anyway"
               onBack={() => setUnfilledDates(null)}
               onConfirm={() => handleGenerate(true)}
             />
@@ -259,7 +303,7 @@ export function GeneratePdfDialog({
               ) : (
                 <FileDown className="size-4" />
               )}
-              {generating ? "Generating..." : "Generate PDF"}
+              {generating ? "Generating..." : "Preview PDF"}
             </Button>
           )}
         </div>
