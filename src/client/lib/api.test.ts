@@ -203,3 +203,16 @@ test("applyNotes fills blanks, keeps written text, and merges rows for one date"
     ["2026-12-16", "API", "- A", "draft"],
   ]);
 });
+
+test("OpenRouter is used when its key is set, with the free router as default", () => {
+  expect(api.getAiSettings()).toEqual({
+    provider: null, hasGeminiKey: false, hasOpenRouterKey: false, openRouterModel: "openrouter/free",
+  });
+  api.setApiKey("Gemini", "g");
+  expect(api.getAiSettings().provider).toBe("Gemini");
+  api.setApiKey("OpenRouter", "o");
+  api.setOpenRouterModel("a/b");
+  expect(api.getAiSettings()).toMatchObject({ provider: "OpenRouter", openRouterModel: "a/b" });
+  api.setApiKey("OpenRouter", null);
+  expect(api.getAiSettings()).toMatchObject({ provider: "Gemini", hasOpenRouterKey: false });
+});

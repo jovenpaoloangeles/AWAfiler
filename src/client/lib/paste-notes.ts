@@ -61,7 +61,8 @@ function checkedDate(date: unknown, dateText: unknown, notes: string, today: str
 export function parseNotesReply(reply: string, notes: string, today: string): NoteDraft[] {
   let items: unknown;
   try {
-    items = JSON.parse(reply.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
+    // Some models wrap the array in a code fence or a sentence.
+    items = JSON.parse(reply.slice(reply.indexOf("["), reply.lastIndexOf("]") + 1));
   } catch {
     items = null;
   }

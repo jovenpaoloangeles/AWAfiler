@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
-import { GoogleGenAI } from "@google/genai";
-import { api, GEMINI_MODEL } from "@/lib/api";
+import { streamAI } from "@/lib/ai";
+import { api } from "@/lib/api";
 
 export type AIMode = "revise" | "expand" | "generate" | "generate-assignment" | "expand-assignment";
 
@@ -175,40 +175,24 @@ export function useAIStream(): UseAIStreamReturn {
       abortRef.current = controller;
 
       try {
-        const data = api.getRawData();
-        const apiKey = data.profile.gemini_api_key;
-        if (!apiKey) {
-          throw new Error("Gemini API key is not configured. Set it in Settings.");
-        }
-
-        const ai = new GoogleGenAI({ apiKey });
-        const systemPrompt = buildSystemPrompt();
-        const userPrompt = buildUserPrompt(mode, input);
-
-        const response = await ai.models.generateContentStream({
-          model: GEMINI_MODEL,
-          contents: userPrompt,
-          config: {
-            systemInstruction: systemPrompt,
-          },
-        });
-
         let accumulated = "";
-        for await (const chunk of response) {
-          if (controller.signal.aborted) break;
-          const chunkText = chunk.text;
-          if (chunkText) {
-            accumulated += chunkText;
-            setText(accumulated);
-          }
+        for await (const chunk of streamAI({
+          system: buildSystemPrompt(),
+          prompt: buildUserPrompt(mode, input),
+          signal: controller.signal,
+        })) {
+          accumulated += chunk;
+          setText(accumulated);
         }
       } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        const message = err instanceof Error ? err.message : "Stream failed";
-        setError(message);
+        if (controller.signal.aborted) return;
+        setError(err instanceof Error ? err.message : "Stream failed");
       } finally {
-        setIsStreaming(false);
-        abortRef.current = null;
+        // A stopped request must not clear the state of the one that replaced it.
+        if (abortRef.current === controller) {
+          setIsStreaming(false);
+          abortRef.current = null;
+        }
       }
     },
     [stop]

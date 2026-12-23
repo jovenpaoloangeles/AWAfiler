@@ -1,6 +1,9 @@
 import { mergeByDate, type NoteDraft } from "./paste-notes";
 
-export const GEMINI_MODEL = "gemini-flash-lite-latest";
+/** OpenRouter's router that picks an available free model for each request. */
+export const DEFAULT_OPENROUTER_MODEL = "openrouter/free";
+
+export type AIProvider = "OpenRouter" | "Gemini";
 
 // ── Data model ──────────────────────────────────────────────
 
@@ -26,7 +29,6 @@ export interface Profile {
   approver_title: string | null;
   created_at: string;
   erp_username: string;
-  has_api_key?: boolean;
 }
 
 export interface ContextDoc {
@@ -52,6 +54,9 @@ interface AppData {
     approver_name: string | null;
     approver_title: string | null;
     gemini_api_key: string | null;
+    /** Missing in data saved before OpenRouter support. */
+    openrouter_api_key?: string | null;
+    openrouter_model?: string;
     erp_username: string;
 
   };
@@ -511,7 +516,6 @@ export const api = {
       approver_name: data.profile.approver_name,
       approver_title: data.profile.approver_title,
       created_at: "",
-      has_api_key: !!data.profile.gemini_api_key,
       erp_username: data.profile.erp_username ?? "",
     };
   },
@@ -526,11 +530,27 @@ export const api = {
     writeData(data);
     return api.getProfile();
   },
-  setApiKey: (key: string | null): { has_api_key: boolean } => {
+
+  // AI
+  getAiSettings: () => {
+    const { gemini_api_key, openrouter_api_key, openrouter_model } = readData().profile;
+    const provider: AIProvider | null = openrouter_api_key ? "OpenRouter" : gemini_api_key ? "Gemini" : null;
+    return {
+      provider,
+      hasGeminiKey: !!gemini_api_key,
+      hasOpenRouterKey: !!openrouter_api_key,
+      openRouterModel: openrouter_model || DEFAULT_OPENROUTER_MODEL,
+    };
+  },
+  setApiKey: (provider: AIProvider, key: string | null): void => {
     const data = readData();
-    data.profile.gemini_api_key = key || null;
+    data.profile[provider === "OpenRouter" ? "openrouter_api_key" : "gemini_api_key"] = key || null;
     writeData(data);
-    return { has_api_key: !!data.profile.gemini_api_key };
+  },
+  setOpenRouterModel: (model: string): void => {
+    const data = readData();
+    data.profile.openrouter_model = model;
+    writeData(data);
   },
 
   // Context documents

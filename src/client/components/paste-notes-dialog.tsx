@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { GoogleGenAI } from "@google/genai";
 import { Loader2, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -14,7 +13,8 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { api, GEMINI_MODEL } from "@/lib/api";
+import { streamAI } from "@/lib/ai";
+import { api } from "@/lib/api";
 import { buildNotesPrompt, NOTES_SYSTEM_PROMPT, parseNotesReply, type NoteDraft } from "@/lib/paste-notes";
 
 type Row = NoteDraft & { include: boolean };
@@ -63,20 +63,16 @@ export function PasteNotesDialog({
     setReading(true);
     setError(null);
     try {
-      const apiKey = api.getRawData().profile.gemini_api_key;
-      if (!apiKey) throw new Error("Gemini API key is not configured. Set it in Settings.");
-      const response = await new GoogleGenAI({ apiKey }).models.generateContent({
-        model: GEMINI_MODEL,
-        contents: buildNotesPrompt(notes, today),
-        config: {
-          systemInstruction: NOTES_SYSTEM_PROMPT,
-          responseMimeType: "application/json",
-          temperature: 0,
-          abortSignal: controller.signal,
-        },
-      });
+      let reply = "";
+      for await (const chunk of streamAI({
+        system: NOTES_SYSTEM_PROMPT,
+        prompt: buildNotesPrompt(notes, today),
+        signal: controller.signal,
+        temperature: 0,
+      }))
+        reply += chunk;
       if (controller.signal.aborted) return;
-      const drafts = parseNotesReply(response.text ?? "", notes, today);
+      const drafts = parseNotesReply(reply, notes, today);
       setRows(drafts.map((d) => ({ ...d, include: true })));
     } catch (err) {
       if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "Couldn't read the notes");
@@ -88,6 +84,7 @@ export function PasteNotesDialog({
   const updateRow = (index: number, change: Partial<Row>) =>
     setRows((current) => current?.map((r, i) => (i === index ? { ...r, ...change } : r)) ?? null);
 
+  const { provider } = api.getAiSettings();
   const included = rows?.filter((r) => r.include) ?? [];
   const undated = included.filter((r) => !r.date).length;
 
@@ -114,7 +111,7 @@ export function PasteNotesDialog({
           <SheetDescription>
             {rows
               ? "Check each day before saving. Text you've already written is never replaced."
-              : "Paste a git log, chat notes or a rough list. Gemini sorts it into days for you to review."}
+              : "Paste a git log, chat notes or a rough list. AI sorts it into days for you to review."}
           </SheetDescription>
         </SheetHeader>
 
@@ -132,7 +129,9 @@ export function PasteNotesDialog({
                 disabled={reading}
               />
               <p className="text-xs text-muted-foreground">
-                This text is sent to Google Gemini using your API key. Remove anything confidential first.
+                {provider
+                  ? `This text is sent to ${provider} using your API key. Remove anything confidential first.`
+                  : "Add an OpenRouter or Gemini key in Settings to use this."}
               </p>
             </div>
           ) : (

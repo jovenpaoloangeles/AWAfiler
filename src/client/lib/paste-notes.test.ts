@@ -30,6 +30,7 @@ test("a missing year means the most recent such day", () => {
 test("code fences are fine; unusable replies throw", () => {
   const item = '[{"date":null,"date_text":null,"work_assignment":"Task","accomplishments":""}]';
   expect(parseNotesReply("```json\n" + item + "\n```", "x", today)).toHaveLength(1);
+  expect(parseNotesReply("Here you go:\n" + item + "\nDone!", "x", today)).toHaveLength(1);
   for (const bad of ["Sorry", "[]", "{}", "[null]"]) expect(() => parseNotesReply(bad, "x", today)).toThrow("try again");
 });
 
