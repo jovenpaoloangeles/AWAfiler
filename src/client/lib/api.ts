@@ -1,5 +1,3 @@
-import { nanoid } from "nanoid";
-
 // ── Data model ──────────────────────────────────────────────
 
 export interface Entry {
@@ -218,7 +216,7 @@ export const api = {
     const data = readData();
     const now = new Date().toISOString();
     const entry: Entry = {
-      id: nanoid(),
+      id: crypto.randomUUID(),
       expected_output: body.expected_output || "",
       work_assignment: body.work_assignment || "",
       date: body.date || new Date().toISOString().split("T")[0],
@@ -237,18 +235,7 @@ export const api = {
     const data = readData();
     const idx = data.entries.findIndex((e) => e.id === id);
     if (idx === -1) throw new Error("Entry not found");
-    const existing = data.entries[idx];
-    data.entries[idx] = {
-      ...existing,
-      expected_output: body.expected_output !== undefined ? body.expected_output : existing.expected_output,
-      work_assignment: body.work_assignment !== undefined ? body.work_assignment : existing.work_assignment,
-      date: body.date !== undefined ? body.date : existing.date,
-      accomplishments: body.accomplishments !== undefined ? body.accomplishments : existing.accomplishments,
-      duration_days: body.duration_days !== undefined ? body.duration_days : existing.duration_days,
-      status: body.status !== undefined ? body.status : existing.status,
-      ai_generated: body.ai_generated !== undefined ? body.ai_generated : existing.ai_generated,
-      updated_at: new Date().toISOString(),
-    };
+    data.entries[idx] = { ...data.entries[idx], ...body, id, updated_at: new Date().toISOString() };
     writeData(data);
     return data.entries[idx];
   },
@@ -291,7 +278,7 @@ export const api = {
         updated++;
       } else {
         data.entries.push({
-          id: nanoid(),
+          id: crypto.randomUUID(),
           expected_output: "",
           work_assignment: item.work_assignment,
           date: item.date,
@@ -379,7 +366,7 @@ export const api = {
   uploadContextDoc: (metadata: { title: string; content: string; type: string }): ContextDoc => {
     const data = readData();
     const doc = {
-      id: nanoid(),
+      id: crypto.randomUUID(),
       title: metadata.title,
       content: metadata.content,
       type: metadata.type,

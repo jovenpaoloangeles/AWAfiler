@@ -1,14 +1,12 @@
-export interface ErpEntry {
-  date: string;
-  work_assignment: string;
-  expected_output: string;
-  accomplishments: string;
-  duration_days: number;
-}
-
 export interface ErpSyncResult {
   period: { start: string; end: string };
-  entries: ErpEntry[];
+  entries: Array<{
+    date: string;
+    work_assignment: string;
+    expected_output: string;
+    accomplishments: string;
+    duration_days: number;
+  }>;
 }
 
 export async function fetchPassSlips(
