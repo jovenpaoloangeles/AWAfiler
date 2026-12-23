@@ -87,6 +87,11 @@ My calls:
 - Days that are already written are shown as skipped. Leave and holiday dates are flagged.
 - If the AI reply cannot be read, the pasted text stays in place with a Retry button.
 
+**Update (2026-12-23, requested by the user):** sorted notes are saved in a **For review** list
+until approved or discarded. They can be approved one day at a time and survive a reload. They are
+stored apart from entries, so the calendar and exports never include them. My calls: notes for the
+same date are approved together, and a day that is already written stays in the list.
+
 ## 5. Smaller additions
 
 - **PDF preview:** Generate shows the report in the app with **Download** and **Back**. Existing

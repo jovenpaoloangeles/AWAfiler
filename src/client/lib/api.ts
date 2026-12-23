@@ -45,6 +45,10 @@ export interface EntriesParams {
   status?: string;
 }
 
+export interface ReviewNote extends NoteDraft {
+  id: string;
+}
+
 interface AppData {
   version: 1;
   profile: {
@@ -67,6 +71,8 @@ interface AppData {
   wellness_dates: string[];
   /** Wellness leave days allowed per calendar year. */
   wellness_leave_limit: number;
+  /** Sorted notes waiting for approval. Kept apart from entries so the calendar and exports never see them. */
+  review_notes?: ReviewNote[];
   /** Holidays (YYYY-MM-DD → name). Seeded with PH_HOLIDAYS; user can add/remove. */
   holidays: Record<string, string>;
   context_documents: Array<{
@@ -174,6 +180,13 @@ function isAppData(d: unknown): d is AppData {
     (d.leave_dates === undefined || isStringArray(d.leave_dates)) &&
     (d.wellness_dates === undefined || isStringArray(d.wellness_dates)) &&
     (d.wellness_leave_limit === undefined || isWellnessLimit(d.wellness_leave_limit)) &&
+    (d.review_notes === undefined ||
+      (Array.isArray(d.review_notes) &&
+        d.review_notes.every(
+          (n) =>
+            hasStrings(n, ["id", "work_assignment", "accomplishments"]) &&
+            (n.date === null || typeof n.date === "string")
+        ))) &&
     (d.holidays === undefined ||
       (isObject(d.holidays) && Object.values(d.holidays).every((v) => typeof v === "string")))
   );
@@ -272,6 +285,47 @@ export interface ExportWarnings {
 /** The entry on a date that pasted notes can add to: the first one with a blank field. */
 function findFillable(entries: Entry[], date: string): Entry | undefined {
   return entries.find((e) => e.date === date && (isUnfilled(e) || e.work_assignment.trim() === ""));
+}
+
+/** Add drafts to `data`, one entry per date. Fills blank fields only; never replaces text. */
+function applyDrafts(data: AppData, drafts: NoteDraft[]) {
+  const now = new Date().toISOString();
+  const result = { created: 0, updated: 0, skipped: new Set<string>() };
+
+  for (const { date, work_assignment, accomplishments } of mergeByDate(drafts)) {
+    if (!date) continue;
+    const existing = findFillable(data.entries, date);
+    const fillsAssignment = work_assignment.trim() !== "" && existing?.work_assignment.trim() === "";
+    const fillsAccomplishments = accomplishments.trim() !== "" && !!existing && isUnfilled(existing);
+    if (existing && (fillsAssignment || fillsAccomplishments)) {
+      if (fillsAssignment) existing.work_assignment = work_assignment;
+      if (fillsAccomplishments) {
+        existing.accomplishments = accomplishments;
+        existing.expected_output = accomplishments; // the entry form keeps these two the same
+      }
+      existing.status = existing.status === "planned" && isUnfilled(existing) ? "planned" : "draft";
+      existing.ai_generated = 1;
+      existing.updated_at = now;
+      result.updated++;
+    } else if (data.entries.some((e) => e.date === date)) {
+      result.skipped.add(date);
+    } else {
+      data.entries.push({
+        id: crypto.randomUUID(),
+        expected_output: accomplishments,
+        work_assignment,
+        date,
+        accomplishments,
+        duration_days: 1,
+        status: "draft",
+        ai_generated: 1,
+        created_at: now,
+        updated_at: now,
+      });
+      result.created++;
+    }
+  }
+  return result;
 }
 
 /** Dates an export should warn about: entries with no accomplishments, and entries on holidays or leave. */
@@ -409,52 +463,41 @@ export const api = {
     if (!entries.some((e) => e.date === date)) return "new";
     return findFillable(entries, date) ? "fill" : "written";
   },
-  /** Save reviewed notes, one entry per date. Fills blank fields only; never replaces text. */
-  applyNotes: (drafts: NoteDraft[]): { created: number; updated: number; skipped: number } => {
+
+  // Notes waiting for review
+  getReviewNotes: (): ReviewNote[] => {
+    const notes = readData().review_notes ?? [];
+    // Undated first: they need attention before they can be approved
+    return [...notes].sort((a, b) => (a.date ?? "").localeCompare(b.date ?? ""));
+  },
+  addReviewNotes: (drafts: NoteDraft[]): void => {
     const data = readData();
-    const now = new Date().toISOString();
-    const result = { created: 0, updated: 0, skipped: 0 };
-
-    for (const { date, work_assignment, accomplishments } of mergeByDate(drafts)) {
-      if (!date) throw new Error("Every included day needs a date.");
-      const existing = findFillable(data.entries, date);
-      if (existing) {
-        const fillsAssignment = existing.work_assignment.trim() === "" && work_assignment.trim() !== "";
-        const fillsAccomplishments = isUnfilled(existing) && accomplishments.trim() !== "";
-        if (!fillsAssignment && !fillsAccomplishments) {
-          result.skipped++;
-          continue;
-        }
-        if (fillsAssignment) existing.work_assignment = work_assignment;
-        if (fillsAccomplishments) {
-          existing.accomplishments = accomplishments;
-          existing.expected_output = accomplishments; // the entry form keeps these two the same
-        }
-        existing.status = existing.status === "planned" && isUnfilled(existing) ? "planned" : "draft";
-        existing.ai_generated = 1;
-        existing.updated_at = now;
-        result.updated++;
-      } else if (data.entries.some((e) => e.date === date)) {
-        result.skipped++;
-      } else {
-        data.entries.push({
-          id: crypto.randomUUID(),
-          expected_output: accomplishments,
-          work_assignment,
-          date,
-          accomplishments,
-          duration_days: 1,
-          status: "draft",
-          ai_generated: 1,
-          created_at: now,
-          updated_at: now,
-        });
-        result.created++;
-      }
-    }
-
+    data.review_notes = [...(data.review_notes ?? []), ...drafts.map((d) => ({ ...d, id: crypto.randomUUID() }))];
     writeData(data);
-    return result;
+  },
+  updateReviewNote: (id: string, change: Partial<NoteDraft>): void => {
+    const data = readData();
+    data.review_notes = data.review_notes?.map((n) => (n.id === id ? { ...n, ...change, id } : n));
+    writeData(data);
+  },
+  discardReviewNotes: (ids: string[]): void => {
+    const data = readData();
+    data.review_notes = data.review_notes?.filter((n) => !ids.includes(n.id));
+    writeData(data);
+  },
+  /**
+   * Turn approved notes into entries. Notes sharing an approved date go together, since only the
+   * first could fill that day. Notes that can't be added stay in the list, so no text is lost.
+   */
+  approveReviewNotes: (ids: string[]): { created: number; updated: number; kept: number } => {
+    const data = readData();
+    const notes = data.review_notes ?? [];
+    const dates = new Set(notes.filter((n) => ids.includes(n.id) && n.date).map((n) => n.date));
+    const approved = notes.filter((n) => dates.has(n.date));
+    const { created, updated, skipped } = applyDrafts(data, approved);
+    data.review_notes = notes.filter((n) => !dates.has(n.date) || skipped.has(n.date!));
+    writeData(data);
+    return { created, updated, kept: skipped.size };
   },
 
   // Leave

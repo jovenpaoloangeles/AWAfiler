@@ -27,7 +27,7 @@ import { useEntries } from "@/hooks/use-entries";
 import { api, type Entry } from "@/lib/api";
 import { wellnessUsed, wellnessWarnings } from "@/lib/leave";
 import { EntryForm } from "@/components/entry-form";
-import { PasteNotesDialog } from "@/components/paste-notes-dialog";
+import { PasteNotesDialog, type NotesView } from "@/components/paste-notes-dialog";
 import { PeriodStrip } from "@/components/period-strip";
 import { nextBlank, type Period } from "@/lib/period";
 import { ErpSyncDialog } from "@/components/erp-sync-dialog";
@@ -159,7 +159,8 @@ export function CalendarView() {
   const todayStr = formatDateStr(today.getFullYear(), today.getMonth(), today.getDate());
   const [viewYear, setViewYear] = useState(today.getFullYear());
   const [viewMonth, setViewMonth] = useState(today.getMonth());
-  const [pasteOpen, setPasteOpen] = useState(false);
+  const [notesView, setNotesView] = useState<NotesView | null>(null);
+  const reviewCount = api.getReviewNotes().length;
   const [syncOpen, setSyncOpen] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [selectedEntry, setSelectedEntry] = useState<Entry | null>(null);
@@ -412,7 +413,7 @@ export function CalendarView() {
                 Sync ERP
               </Button>
             )}
-            <Button variant="outline" size="sm" onClick={() => setPasteOpen(true)}>
+            <Button variant="outline" size="sm" onClick={() => setNotesView("paste")}>
               <ClipboardPaste className="size-4" />
               Paste notes
             </Button>
@@ -432,6 +433,17 @@ export function CalendarView() {
             today={todayStr}
             onFill={startFill}
           />
+          {reviewCount > 0 && (
+            <Button
+              variant="outline"
+              size="xs"
+              onClick={() => setNotesView("review")}
+              className="border-amber-500/60 text-amber-800 dark:text-amber-300"
+            >
+              <ClipboardPaste />
+              For review ({reviewCount})
+            </Button>
+          )}
           <span
             className={`ml-auto ${
               wellnessCount > wellnessLimit ? "font-medium text-amber-700 dark:text-amber-400" : "text-muted-foreground"
@@ -639,7 +651,7 @@ export function CalendarView() {
         </div>
         {ERP_ENABLED && <ErpSyncDialog open={syncOpen} onOpenChange={setSyncOpen} />}
         
-        <PasteNotesDialog open={pasteOpen} onOpenChange={setPasteOpen} onSaved={refetch} today={todayStr} />
+        <PasteNotesDialog view={notesView} onViewChange={setNotesView} onChanged={refetch} today={todayStr} />
 
         {/* Entry Form Dialog */}
         <EntryForm
