@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { CornerDownRight } from "lucide-react";
 import { toast } from "sonner";
 import {
   Sheet,
@@ -13,8 +14,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { useEntryMutations } from "@/hooks/use-entries";
+import { useEntries } from "@/hooks/use-entries";
+import { lastAssignment } from "@/lib/period";
 import {
+  api,
   STATUS_BADGE_VARIANT,
   STATUS_LABEL,
   nextStatus,
@@ -27,12 +30,14 @@ import { AIGenerateContextButton } from "@/components/ai-generate-context-button
 interface EntryFormProps {
   open: boolean;
   onClose: () => void;
+  /** Called after a save instead of onClose. */
+  onSaved?: () => void;
   entry?: Entry | null;
   defaultDate?: string | null;
 }
 
-export function EntryForm({ open, onClose, entry, defaultDate }: EntryFormProps) {
-  const { createEntry, updateEntry } = useEntryMutations();
+export function EntryForm({ open, onClose, onSaved, entry, defaultDate }: EntryFormProps) {
+  const { createEntry, updateEntry, deleteEntry } = useEntries();
   const formRef = useRef<HTMLFormElement>(null);
 
   const [date, setDate] = useState("");
@@ -42,8 +47,16 @@ export function EntryForm({ open, onClose, entry, defaultDate }: EntryFormProps)
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const previousAssignment = useMemo(
+    () => (open && date ? lastAssignment(api.getEntries(), date) : null),
+    [open, date]
+  );
+  // A new key gives each day fresh AI panels, so one day's suggestion can't land on another.
+  const aiKey = entry?.id ?? "new";
+
   // Reset form when entry or defaultDate changes
   useEffect(() => {
+    setError(null);
     if (entry) {
       setDate(entry.date);
       setWorkAssignment(entry.work_assignment);
@@ -77,7 +90,7 @@ export function EntryForm({ open, onClose, entry, defaultDate }: EntryFormProps)
         await createEntry(data);
         toast.success("Entry created");
       }
-      onClose();
+      (onSaved ?? onClose)();
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to save entry";
       setError(message);
@@ -85,6 +98,13 @@ export function EntryForm({ open, onClose, entry, defaultDate }: EntryFormProps)
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleDelete = () => {
+    if (!entry || !window.confirm("Delete this entry?")) return;
+    deleteEntry(entry.id);
+    toast.success("Entry deleted");
+    onClose();
   };
 
   const toggleStatus = () => {
@@ -124,12 +144,27 @@ export function EntryForm({ open, onClose, entry, defaultDate }: EntryFormProps)
               placeholder="Describe your assigned tasks..."
               rows={3}
             />
+            {previousAssignment && !workAssignment.trim() && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() => setWorkAssignment(previousAssignment)}
+                title={previousAssignment}
+                className="text-muted-foreground"
+              >
+                <CornerDownRight />
+                Continue from last entry
+              </Button>
+            )}
             <AIAssistButton
+              key={`expand-${aiKey}`}
               mode="expand"
               value={workAssignment}
               onAccept={(text) => setWorkAssignment(text)}
             />
             <AIGenerateContextButton
+              key={`context-${aiKey}`}
               onAccept={(wa, acc) => {
                 setWorkAssignment(wa);
                 setAccomplishments(acc);
@@ -148,6 +183,7 @@ export function EntryForm({ open, onClose, entry, defaultDate }: EntryFormProps)
               rows={5}
             />
             <AIAssistButton
+              key={`revise-${aiKey}`}
               mode="revise"
               value={accomplishments}
               onAccept={(text) => setAccomplishments(text)}
@@ -175,6 +211,11 @@ export function EntryForm({ open, onClose, entry, defaultDate }: EntryFormProps)
 
         <SheetFooter>
           <div className="flex gap-2">
+            {entry && (
+              <Button type="button" variant="destructive" onClick={handleDelete}>
+                Delete
+              </Button>
+            )}
             <Button
               type="button"
               variant="outline"

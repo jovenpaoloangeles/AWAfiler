@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { GoogleGenAI } from "@google/genai";
-import { api } from "@/lib/api";
+import { api, GEMINI_MODEL } from "@/lib/api";
 
 export type AIMode = "revise" | "expand" | "generate" | "generate-assignment" | "expand-assignment";
 
@@ -186,7 +186,7 @@ export function useAIStream(): UseAIStreamReturn {
         const userPrompt = buildUserPrompt(mode, input);
 
         const response = await ai.models.generateContentStream({
-          model: "gemini-flash-lite-latest",
+          model: GEMINI_MODEL,
           contents: userPrompt,
           config: {
             systemInstruction: systemPrompt,

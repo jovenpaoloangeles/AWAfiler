@@ -1,4 +1,6 @@
-import { nanoid } from "nanoid";
+import { mergeByDate, type NoteDraft } from "./paste-notes";
+
+export const GEMINI_MODEL = "gemini-flash-lite-latest";
 
 // ── Data model ──────────────────────────────────────────────
 
@@ -56,6 +58,10 @@ interface AppData {
   entries: Entry[];
   /** Leave days (YYYY-MM-DD). Kept apart from entries so exports never see them. */
   leave_dates: string[];
+  /** Wellness leave days (YYYY-MM-DD). A day is in this list or leave_dates, never both. */
+  wellness_dates: string[];
+  /** Wellness leave days allowed per calendar year. */
+  wellness_leave_limit: number;
   /** Holidays (YYYY-MM-DD → name). Seeded with PH_HOLIDAYS; user can add/remove. */
   holidays: Record<string, string>;
   context_documents: Array<{
@@ -111,7 +117,11 @@ export const PH_HOLIDAYS: Record<string, string> = {
   "2027-12-31": "Last Day of the Year",
 };
 
+const DEFAULT_WELLNESS_LIMIT = 5;
+
 const STORAGE_KEY = "awafiler-data";
+const DAMAGED_KEY = "awafiler-data-damaged";
+const PREVIOUS_KEY = "awafiler-data-previous";
 
 function createEmptyData(): AppData {
   return {
@@ -127,27 +137,101 @@ function createEmptyData(): AppData {
     },
     entries: [],
     leave_dates: [],
+    wellness_dates: [],
+    wellness_leave_limit: DEFAULT_WELLNESS_LIMIT,
     holidays: { ...PH_HOLIDAYS },
     context_documents: [],
   };
 }
 
-function readData(): AppData {
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const isStringArray = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === "string");
+const hasStrings = (v: unknown, keys: string[]) =>
+  isObject(v) && keys.every((k) => typeof v[k] === "string");
+
+const isWellnessLimit = (v: unknown) => Number.isInteger(v) && (v as number) >= 0;
+
+/** Checks everything the screens rely on. Fields added after the first release may be missing. */
+function isAppData(d: unknown): d is AppData {
+  return (
+    isObject(d) &&
+    d.version === 1 &&
+    isObject(d.profile) &&
+    Array.isArray(d.entries) &&
+    d.entries.every(
+      (e) =>
+        hasStrings(e, ["id", "date", "work_assignment", "accomplishments"]) &&
+        Object.hasOwn(STATUS_LABEL, e.status)
+    ) &&
+    Array.isArray(d.context_documents) &&
+    d.context_documents.every((c) => hasStrings(c, ["id", "title", "content", "type", "created_at"])) &&
+    (d.leave_dates === undefined || isStringArray(d.leave_dates)) &&
+    (d.wellness_dates === undefined || isStringArray(d.wellness_dates)) &&
+    (d.wellness_leave_limit === undefined || isWellnessLimit(d.wellness_leave_limit)) &&
+    (d.holidays === undefined ||
+      (isObject(d.holidays) && Object.values(d.holidays).every((v) => typeof v === "string")))
+  );
+}
+
+/** Parse stored or backup text, filling in fields added after it was saved. Null if it isn't ours. */
+function parseData(text: string): AppData | null {
+  let parsed: unknown;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createEmptyData();
-    const parsed = JSON.parse(raw);
-    if (!parsed || parsed.version !== 1) return createEmptyData();
-    parsed.leave_dates ??= []; // data saved before leave planning existed
-    parsed.holidays ??= { ...PH_HOLIDAYS }; // data saved before holidays existed
-    return parsed as AppData;
+    parsed = JSON.parse(text);
   } catch {
-    return createEmptyData();
+    return null;
+  }
+  if (!isAppData(parsed)) return null;
+  parsed.leave_dates ??= []; // data saved before leave planning existed
+  parsed.wellness_dates ??= []; // data saved before wellness leave existed
+  parsed.wellness_leave_limit ??= DEFAULT_WELLNESS_LIMIT;
+  parsed.holidays ??= { ...PH_HOLIDAYS }; // data saved before holidays existed
+  return parsed;
+}
+
+/** Validate a backup file's text. Throws a message fit for the user. */
+export function parseBackup(text: string): AppData {
+  const data = parseData(text);
+  if (!data) throw new Error("This isn't a valid AWAfiler backup. Nothing was changed.");
+  return data;
+}
+
+const damagedKey = (n: number) => (n === 1 ? DAMAGED_KEY : `${DAMAGED_KEY}-${n}`);
+
+/** Move unreadable data to its own key so the next save can't destroy it. */
+function setAsideDamaged(raw: string): void {
+  let n = 1;
+  while (localStorage.getItem(damagedKey(n)) !== null) n++;
+  // Remove first: a large text may not fit in storage twice.
+  localStorage.removeItem(STORAGE_KEY);
+  try {
+    localStorage.setItem(damagedKey(n), raw);
+  } catch (err) {
+    localStorage.setItem(STORAGE_KEY, raw);
+    throw err;
   }
 }
 
+function readData(): AppData {
+  const raw = localStorage.getItem(STORAGE_KEY);
+  if (!raw) return createEmptyData();
+  const data = parseData(raw);
+  if (data) return data;
+  setAsideDamaged(raw);
+  return createEmptyData();
+}
+
 function writeData(data: AppData): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  const text = JSON.stringify(data);
+  try {
+    localStorage.setItem(STORAGE_KEY, text);
+  } catch (err) {
+    // Storage is full: current work matters more than the copy from before the last restore.
+    if (localStorage.getItem(PREVIOUS_KEY) === null) throw err;
+    localStorage.removeItem(PREVIOUS_KEY);
+    localStorage.setItem(STORAGE_KEY, text);
+  }
 }
 
 // ── Entries ─────────────────────────────────────────────────
@@ -174,12 +258,27 @@ export function isUnfilled(entry: Entry): boolean {
   return entry.accomplishments.trim() === "";
 }
 
-/** Dates an export should warn about: entries with no accomplishments, and entries on holidays. */
-export function getExportWarnings(entries: Entry[]): { unfilled: string[]; holidays: string[] } | null {
-  const holidays = readData().holidays;
+export interface ExportWarnings {
+  unfilled: string[];
+  holidays: string[];
+  leave: string[];
+}
+
+/** The entry on a date that pasted notes can add to: the first one with a blank field. */
+function findFillable(entries: Entry[], date: string): Entry | undefined {
+  return entries.find((e) => e.date === date && (isUnfilled(e) || e.work_assignment.trim() === ""));
+}
+
+/** Dates an export should warn about: entries with no accomplishments, and entries on holidays or leave. */
+export function getExportWarnings(entries: Entry[]): ExportWarnings | null {
+  const { holidays, leave_dates, wellness_dates } = readData();
+  const leaveDays = new Set([...leave_dates, ...wellness_dates]);
   const unfilled = entries.filter(isUnfilled).map((e) => e.date);
   const onHoliday = [...new Set(entries.filter((e) => holidays[e.date]).map((e) => e.date))];
-  return unfilled.length || onHoliday.length ? { unfilled, holidays: onHoliday } : null;
+  const onLeave = [...new Set(entries.filter((e) => leaveDays.has(e.date)).map((e) => e.date))];
+  return unfilled.length || onHoliday.length || onLeave.length
+    ? { unfilled, holidays: onHoliday, leave: onLeave }
+    : null;
 }
 
 /** A planned day becomes a draft once its accomplishments are written. */
@@ -218,7 +317,7 @@ export const api = {
     const data = readData();
     const now = new Date().toISOString();
     const entry: Entry = {
-      id: nanoid(),
+      id: crypto.randomUUID(),
       expected_output: body.expected_output || "",
       work_assignment: body.work_assignment || "",
       date: body.date || new Date().toISOString().split("T")[0],
@@ -237,18 +336,7 @@ export const api = {
     const data = readData();
     const idx = data.entries.findIndex((e) => e.id === id);
     if (idx === -1) throw new Error("Entry not found");
-    const existing = data.entries[idx];
-    data.entries[idx] = {
-      ...existing,
-      expected_output: body.expected_output !== undefined ? body.expected_output : existing.expected_output,
-      work_assignment: body.work_assignment !== undefined ? body.work_assignment : existing.work_assignment,
-      date: body.date !== undefined ? body.date : existing.date,
-      accomplishments: body.accomplishments !== undefined ? body.accomplishments : existing.accomplishments,
-      duration_days: body.duration_days !== undefined ? body.duration_days : existing.duration_days,
-      status: body.status !== undefined ? body.status : existing.status,
-      ai_generated: body.ai_generated !== undefined ? body.ai_generated : existing.ai_generated,
-      updated_at: new Date().toISOString(),
-    };
+    data.entries[idx] = { ...data.entries[idx], ...body, id, updated_at: new Date().toISOString() };
     writeData(data);
     return data.entries[idx];
   },
@@ -291,7 +379,7 @@ export const api = {
         updated++;
       } else {
         data.entries.push({
-          id: nanoid(),
+          id: crypto.randomUUID(),
           expected_output: "",
           work_assignment: item.work_assignment,
           date: item.date,
@@ -310,16 +398,92 @@ export const api = {
     return { created, updated };
   },
 
+  /** What pasted notes would do to a day. */
+  getDayState: (date: string): "new" | "fill" | "written" => {
+    const { entries } = readData();
+    if (!entries.some((e) => e.date === date)) return "new";
+    return findFillable(entries, date) ? "fill" : "written";
+  },
+  /** Save reviewed notes, one entry per date. Fills blank fields only; never replaces text. */
+  applyNotes: (drafts: NoteDraft[]): { created: number; updated: number; skipped: number } => {
+    const data = readData();
+    const now = new Date().toISOString();
+    const result = { created: 0, updated: 0, skipped: 0 };
+
+    for (const { date, work_assignment, accomplishments } of mergeByDate(drafts)) {
+      if (!date) throw new Error("Every included day needs a date.");
+      const existing = findFillable(data.entries, date);
+      if (existing) {
+        const fillsAssignment = existing.work_assignment.trim() === "" && work_assignment.trim() !== "";
+        const fillsAccomplishments = isUnfilled(existing) && accomplishments.trim() !== "";
+        if (!fillsAssignment && !fillsAccomplishments) {
+          result.skipped++;
+          continue;
+        }
+        if (fillsAssignment) existing.work_assignment = work_assignment;
+        if (fillsAccomplishments) {
+          existing.accomplishments = accomplishments;
+          existing.expected_output = accomplishments; // the entry form keeps these two the same
+        }
+        existing.status = existing.status === "planned" && isUnfilled(existing) ? "planned" : "draft";
+        existing.ai_generated = 1;
+        existing.updated_at = now;
+        result.updated++;
+      } else if (data.entries.some((e) => e.date === date)) {
+        result.skipped++;
+      } else {
+        data.entries.push({
+          id: crypto.randomUUID(),
+          expected_output: accomplishments,
+          work_assignment,
+          date,
+          accomplishments,
+          duration_days: 1,
+          status: "draft",
+          ai_generated: 1,
+          created_at: now,
+          updated_at: now,
+        });
+        result.created++;
+      }
+    }
+
+    writeData(data);
+    return result;
+  },
+
   // Leave
   getLeaveDates: (): string[] => [...readData().leave_dates].sort(),
   addLeaveDate: (date: string): void => {
     const data = readData();
     if (!data.leave_dates.includes(date)) data.leave_dates.push(date);
+    data.wellness_dates = data.wellness_dates.filter((d) => d !== date);
     writeData(data);
   },
   removeLeaveDate: (date: string): void => {
     const data = readData();
     data.leave_dates = data.leave_dates.filter((d) => d !== date);
+    writeData(data);
+  },
+
+  // Wellness leave
+  getWellnessDates: (): string[] => [...readData().wellness_dates].sort(),
+  addWellnessDate: (date: string): void => {
+    const data = readData();
+    if (!data.wellness_dates.includes(date)) data.wellness_dates.push(date);
+    data.leave_dates = data.leave_dates.filter((d) => d !== date);
+    writeData(data);
+  },
+  removeWellnessDate: (date: string): void => {
+    const data = readData();
+    data.wellness_dates = data.wellness_dates.filter((d) => d !== date);
+    writeData(data);
+  },
+  getWellnessLimit: (): number => readData().wellness_leave_limit,
+  setWellnessLimit: (limit: number): void => {
+    if (!isWellnessLimit(limit)) throw new Error("Enter a whole number, 0 or higher.");
+    const data = readData();
+    data.wellness_leave_limit = limit;
     writeData(data);
   },
 
@@ -379,7 +543,7 @@ export const api = {
   uploadContextDoc: (metadata: { title: string; content: string; type: string }): ContextDoc => {
     const data = readData();
     const doc = {
-      id: nanoid(),
+      id: crypto.randomUUID(),
       title: metadata.title,
       content: metadata.content,
       type: metadata.type,
@@ -397,7 +561,28 @@ export const api = {
     writeData(data);
   },
 
-  // Raw data access (for backup/restore and AI system prompt)
+  // Backup, restore and recovery
   getRawData: (): AppData => readData(),
-  setRawData: (data: AppData): void => writeData(data),
+  getStoredText: (): string => localStorage.getItem(STORAGE_KEY) ?? JSON.stringify(createEmptyData()),
+  getPreviousText: (): string | null => localStorage.getItem(PREVIOUS_KEY),
+  /** Replace everything, keeping a copy of the current data first. Changes nothing if that copy fails. */
+  restoreData: (data: AppData): void => {
+    const current = localStorage.getItem(STORAGE_KEY);
+    try {
+      if (current !== null) localStorage.setItem(PREVIOUS_KEY, current);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    } catch {
+      throw new Error("Not enough browser storage to restore safely. Your current data is unchanged.");
+    }
+  },
+  /** Unreadable data that was set aside, oldest first. */
+  getDamaged: (): string[] => {
+    readData(); // sets damaged data aside if nothing has read it yet
+    const copies: string[] = [];
+    for (let n = 1, raw; (raw = localStorage.getItem(damagedKey(n))) !== null; n++) copies.push(raw);
+    return copies;
+  },
+  clearDamaged: (): void => {
+    for (let n = 1; localStorage.getItem(damagedKey(n)) !== null; n++) localStorage.removeItem(damagedKey(n));
+  },
 };

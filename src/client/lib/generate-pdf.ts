@@ -12,11 +12,12 @@ function formatDateForPdf(dateStr: string): string {
   });
 }
 
-export async function generatePdf(
+/** Build the report without saving it, so it can be previewed first. */
+export async function buildPdf(
   entries: Entry[],
   profile: Profile,
   coveredPeriodLabel: string
-) {
+): Promise<{ blob: Blob; filename: string }> {
   const doc = new jsPDF({ orientation: "portrait", unit: "pt", format: "letter" });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
@@ -200,11 +201,12 @@ export async function generatePdf(
     maxWidth: sigRightWidth,
   });
 
-  // --- Save ---
+  // --- Filename ---
   // e.g. "Angeles_Individual Work From Home Accomplishment Report_November_16-30_2026.pdf"
   const lastName = profile.name.trim().split(/\s+/).pop() || "Report";
   const safePeriod = coveredPeriodLabel.replace(/[^a-zA-Z0-9 -]/g, "").replace(/\s+/g, "_");
-  doc.save(
-    `${lastName}_Individual Work From Home Accomplishment Report_${safePeriod}.pdf`
-  );
+  return {
+    blob: doc.output("blob"),
+    filename: `${lastName}_Individual Work From Home Accomplishment Report_${safePeriod}.pdf`,
+  };
 }
