@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { api, getExportWarnings, isUnfilled, nextStatus, statusAfterSave } from "./api";
+import { api, getExportWarnings, isUnfilled, nextStatus, parseBackup, statusAfterSave } from "./api";
 
 // bun has no localStorage; api.ts only needs getItem/setItem.
 beforeEach(() => {
@@ -95,4 +95,48 @@ test("getExportWarnings flags unfilled and holiday entries", () => {
   const b = { ...a, date: "2026-12-28", accomplishments: "Did X" };
   expect(getExportWarnings([b])).toBeNull();
   expect(getExportWarnings([a, b])).toEqual({ unfilled: ["2026-12-25"], holidays: ["2026-12-25"] });
+});
+
+describe("data safety", () => {
+  const KEY = "awafiler-data";
+
+  test("parseBackup rejects files the app can't display", () => {
+    const base = { version: 1, profile: {}, entries: [], context_documents: [] };
+    expect(parseBackup(JSON.stringify(base)).leave_dates).toEqual([]);
+    for (const bad of ["{", "null", '{"version":1}', JSON.stringify({ ...base, entries: [{ id: "a" }] }),
+      JSON.stringify({ ...base, leave_dates: "x" }), JSON.stringify({ ...base, version: 2 })]) {
+      expect(() => parseBackup(bad)).toThrow("valid AWAfiler backup");
+    }
+  });
+
+  test("unreadable data is set aside and survives later saves", () => {
+    localStorage.setItem(KEY, '{"version":1,"entr');
+    expect(api.getEntries()).toEqual([]);
+    api.createEntry({ date: "2026-12-02" });
+    expect(api.getDamaged()).toEqual(['{"version":1,"entr']);
+
+    localStorage.setItem(KEY, "second");
+    expect(api.getDamaged()).toEqual(['{"version":1,"entr', "second"]);
+    api.clearDamaged();
+    expect(api.getDamaged()).toEqual([]);
+  });
+
+  test("restore keeps a copy of the replaced data", () => {
+    api.createEntry({ date: "2026-12-02" });
+    const before = localStorage.getItem(KEY);
+    api.restoreData(parseBackup('{"version":1,"profile":{},"entries":[],"context_documents":[]}'));
+    expect(api.getEntries()).toEqual([]);
+    expect(api.getPreviousText()).toBe(before);
+  });
+
+  test("restore changes nothing when the safety copy doesn't fit", () => {
+    api.createEntry({ date: "2026-12-02" });
+    const data = api.getRawData();
+    const before = localStorage.getItem(KEY);
+    localStorage.setItem = () => {
+      throw new Error("QuotaExceededError");
+    };
+    expect(() => api.restoreData({ ...data, entries: [] })).toThrow("unchanged");
+    expect(localStorage.getItem(KEY)).toBe(before);
+  });
 });

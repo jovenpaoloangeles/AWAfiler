@@ -79,6 +79,7 @@ export function TableView() {
 
   const handleDelete = useCallback(
     async (id: string) => {
+      if (!window.confirm("Delete this entry?")) return;
       try {
         await deleteEntry(id);
         toast.success("Entry deleted");

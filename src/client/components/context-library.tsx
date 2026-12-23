@@ -63,6 +63,7 @@ export function ContextLibrary() {
   );
 
   const handleDelete = useCallback(async (id: string) => {
+    if (!window.confirm("Delete this document?")) return;
     try {
       await api.deleteContextDoc(id);
       setDocs((prev) => prev.filter((doc) => doc.id !== id));

@@ -110,6 +110,8 @@ export const PH_HOLIDAYS: Record<string, string> = {
 };
 
 const STORAGE_KEY = "awafiler-data";
+const DAMAGED_KEY = "awafiler-data-damaged";
+const PREVIOUS_KEY = "awafiler-data-previous";
 
 function createEmptyData(): AppData {
   return {
@@ -130,22 +132,88 @@ function createEmptyData(): AppData {
   };
 }
 
-function readData(): AppData {
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const isStringArray = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === "string");
+const hasStrings = (v: unknown, keys: string[]) =>
+  isObject(v) && keys.every((k) => typeof v[k] === "string");
+
+/** Checks everything the screens rely on. Fields added after the first release may be missing. */
+function isAppData(d: unknown): d is AppData {
+  return (
+    isObject(d) &&
+    d.version === 1 &&
+    isObject(d.profile) &&
+    Array.isArray(d.entries) &&
+    d.entries.every(
+      (e) =>
+        hasStrings(e, ["id", "date", "work_assignment", "accomplishments"]) &&
+        Object.hasOwn(STATUS_LABEL, e.status)
+    ) &&
+    Array.isArray(d.context_documents) &&
+    d.context_documents.every((c) => hasStrings(c, ["id", "title", "content", "type", "created_at"])) &&
+    (d.leave_dates === undefined || isStringArray(d.leave_dates)) &&
+    (d.holidays === undefined ||
+      (isObject(d.holidays) && Object.values(d.holidays).every((v) => typeof v === "string")))
+  );
+}
+
+/** Parse stored or backup text, filling in fields added after it was saved. Null if it isn't ours. */
+function parseData(text: string): AppData | null {
+  let parsed: unknown;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createEmptyData();
-    const parsed = JSON.parse(raw);
-    if (!parsed || parsed.version !== 1) return createEmptyData();
-    parsed.leave_dates ??= []; // data saved before leave planning existed
-    parsed.holidays ??= { ...PH_HOLIDAYS }; // data saved before holidays existed
-    return parsed as AppData;
+    parsed = JSON.parse(text);
   } catch {
-    return createEmptyData();
+    return null;
+  }
+  if (!isAppData(parsed)) return null;
+  parsed.leave_dates ??= []; // data saved before leave planning existed
+  parsed.holidays ??= { ...PH_HOLIDAYS }; // data saved before holidays existed
+  return parsed;
+}
+
+/** Validate a backup file's text. Throws a message fit for the user. */
+export function parseBackup(text: string): AppData {
+  const data = parseData(text);
+  if (!data) throw new Error("This isn't a valid AWAfiler backup. Nothing was changed.");
+  return data;
+}
+
+const damagedKey = (n: number) => (n === 1 ? DAMAGED_KEY : `${DAMAGED_KEY}-${n}`);
+
+/** Move unreadable data to its own key so the next save can't destroy it. */
+function setAsideDamaged(raw: string): void {
+  let n = 1;
+  while (localStorage.getItem(damagedKey(n)) !== null) n++;
+  // Remove first: a large text may not fit in storage twice.
+  localStorage.removeItem(STORAGE_KEY);
+  try {
+    localStorage.setItem(damagedKey(n), raw);
+  } catch (err) {
+    localStorage.setItem(STORAGE_KEY, raw);
+    throw err;
   }
 }
 
+function readData(): AppData {
+  const raw = localStorage.getItem(STORAGE_KEY);
+  if (!raw) return createEmptyData();
+  const data = parseData(raw);
+  if (data) return data;
+  setAsideDamaged(raw);
+  return createEmptyData();
+}
+
 function writeData(data: AppData): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  const text = JSON.stringify(data);
+  try {
+    localStorage.setItem(STORAGE_KEY, text);
+  } catch (err) {
+    // Storage is full: current work matters more than the copy from before the last restore.
+    if (localStorage.getItem(PREVIOUS_KEY) === null) throw err;
+    localStorage.removeItem(PREVIOUS_KEY);
+    localStorage.setItem(STORAGE_KEY, text);
+  }
 }
 
 // ── Entries ─────────────────────────────────────────────────
@@ -384,7 +452,28 @@ export const api = {
     writeData(data);
   },
 
-  // Raw data access (for backup/restore and AI system prompt)
+  // Backup, restore and recovery
   getRawData: (): AppData => readData(),
-  setRawData: (data: AppData): void => writeData(data),
+  getStoredText: (): string => localStorage.getItem(STORAGE_KEY) ?? JSON.stringify(createEmptyData()),
+  getPreviousText: (): string | null => localStorage.getItem(PREVIOUS_KEY),
+  /** Replace everything, keeping a copy of the current data first. Changes nothing if that copy fails. */
+  restoreData: (data: AppData): void => {
+    const current = localStorage.getItem(STORAGE_KEY);
+    try {
+      if (current !== null) localStorage.setItem(PREVIOUS_KEY, current);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    } catch {
+      throw new Error("Not enough browser storage to restore safely. Your current data is unchanged.");
+    }
+  },
+  /** Unreadable data that was set aside, oldest first. */
+  getDamaged: (): string[] => {
+    readData(); // sets damaged data aside if nothing has read it yet
+    const copies: string[] = [];
+    for (let n = 1, raw; (raw = localStorage.getItem(damagedKey(n))) !== null; n++) copies.push(raw);
+    return copies;
+  },
+  clearDamaged: (): void => {
+    for (let n = 1; localStorage.getItem(damagedKey(n)) !== null; n++) localStorage.removeItem(damagedKey(n));
+  },
 };
