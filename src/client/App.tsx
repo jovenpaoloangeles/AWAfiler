@@ -68,7 +68,8 @@ function App() {
             open={excelDialogOpen}
             onOpenChange={setExcelDialogOpen}
           />
-          <Toaster />
+          {/* Not bottom-right: that covers the Save button in the side panels */}
+          <Toaster position="top-center" />
         </div>
       </HashRouter>
     </ThemeProvider>

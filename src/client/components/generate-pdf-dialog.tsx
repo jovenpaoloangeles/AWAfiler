@@ -182,7 +182,9 @@ export function GeneratePdfDialog({
         <SheetHeader>
           <SheetTitle>Generate PDF Report</SheetTitle>
           <SheetDescription>
-            Select a covered period to generate your AWA accomplishment report.
+            {preview && selectedRange
+              ? `Check the report for ${selectedRange.label}, then download it.`
+              : "Select a covered period to generate your AWA accomplishment report."}
           </SheetDescription>
         </SheetHeader>
 
