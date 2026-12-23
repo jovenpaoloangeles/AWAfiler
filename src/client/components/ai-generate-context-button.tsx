@@ -1,6 +1,7 @@
-import { Sparkles, Square, Check, RotateCcw, X } from "lucide-react";
+import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useAIStream, type AIMode } from "@/hooks/use-ai-stream";
+import { useAIStream } from "@/hooks/use-ai-stream";
+import { AIStreamPanel } from "@/components/ai-stream-panel";
 
 interface AIGenerateContextButtonProps {
   onAccept: (workAssignment: string, accomplishments: string) => void;
@@ -9,38 +10,15 @@ interface AIGenerateContextButtonProps {
 function parseGeneratedText(text: string): { workAssignment: string; accomplishments: string } {
   const titleMatch = text.match(/^Title:\s*(.+)/im);
   const descMatch = text.match(/^Description:\s*([\s\S]+)/im);
-
-  const workAssignment = titleMatch ? titleMatch[1].trim() : text.trim();
-  const accomplishments = descMatch ? descMatch[1].trim() : "";
-
-  return { workAssignment, accomplishments };
+  return {
+    workAssignment: titleMatch ? titleMatch[1].trim() : text.trim(),
+    accomplishments: descMatch ? descMatch[1].trim() : "",
+  };
 }
 
 export function AIGenerateContextButton({ onAccept }: AIGenerateContextButtonProps) {
   const { text, isStreaming, error, stream, stop, reset } = useAIStream();
-
-  const hasText = text.length > 0;
-  const isIdle = !isStreaming && !hasText && !error;
-  const isDone = !isStreaming && hasText;
-
-  const handleStart = () => {
-    stream("generate-assignment" as AIMode, "");
-  };
-
-  const handleAccept = () => {
-    const { workAssignment, accomplishments } = parseGeneratedText(text);
-    onAccept(workAssignment, accomplishments);
-    reset();
-  };
-
-  const handleRetry = () => {
-    reset();
-    handleStart();
-  };
-
-  const handleDiscard = () => {
-    reset();
-  };
+  const isIdle = !isStreaming && !text && !error;
 
   if (isIdle) {
     return (
@@ -48,7 +26,7 @@ export function AIGenerateContextButton({ onAccept }: AIGenerateContextButtonPro
         type="button"
         variant="ghost"
         size="xs"
-        onClick={handleStart}
+        onClick={() => stream("generate-assignment", "")}
         className="text-muted-foreground"
       >
         <Sparkles />
@@ -59,13 +37,24 @@ export function AIGenerateContextButton({ onAccept }: AIGenerateContextButtonPro
 
   const parsed = parseGeneratedText(text);
 
-  return (
-    <div className="rounded-lg border border-border bg-muted/30 p-3 space-y-2">
-      {isStreaming && !hasText && (
-        <span className="text-sm text-muted-foreground animate-pulse">Generating...</span>
-      )}
+  const handleAccept = () => {
+    onAccept(parsed.workAssignment, parsed.accomplishments);
+    reset();
+  };
 
-      {hasText && (
+  return (
+    <AIStreamPanel
+      text={text}
+      isStreaming={isStreaming}
+      error={error}
+      onStop={stop}
+      onAccept={handleAccept}
+      onRetry={() => { reset(); stream("generate-assignment", ""); }}
+      onDiscard={reset}
+    >
+      {isStreaming && !text ? (
+        <span className="text-sm text-muted-foreground animate-pulse">Generating...</span>
+      ) : text ? (
         <div className="space-y-2 text-sm">
           <div>
             <p className="text-xs font-medium text-muted-foreground mb-0.5">Work Assignment</p>
@@ -78,38 +67,7 @@ export function AIGenerateContextButton({ onAccept }: AIGenerateContextButtonPro
             </div>
           )}
         </div>
-      )}
-
-      {error && (
-        <p className="text-xs text-destructive">{error}</p>
-      )}
-
-      <div className="flex items-center gap-1.5">
-        {isStreaming && (
-          <Button type="button" variant="destructive" size="xs" onClick={stop}>
-            <Square />
-            Stop
-          </Button>
-        )}
-
-        {isDone && (
-          <>
-            <Button type="button" size="xs" onClick={handleAccept}>
-              <Check />
-              Accept
-            </Button>
-            <Button type="button" variant="outline" size="xs" onClick={handleRetry}>
-              <RotateCcw />
-              Retry
-            </Button>
-          </>
-        )}
-
-        <Button type="button" variant="ghost" size="xs" onClick={handleDiscard}>
-          <X />
-          Discard
-        </Button>
-      </div>
-    </div>
+      ) : null}
+    </AIStreamPanel>
   );
 }
