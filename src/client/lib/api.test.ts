@@ -177,3 +177,29 @@ describe("wellness leave", () => {
     expect(api.getWellnessLimit()).toBe(0);
   });
 });
+
+test("applyNotes fills blanks, keeps written text, and merges rows for one date", () => {
+  const note = (date: string, work_assignment: string, accomplishments: string) => ({ date, work_assignment, accomplishments });
+  api.createEntry({ date: "2026-12-16", status: "planned" });
+  api.createEntry({ date: "2026-12-17", work_assignment: "Mine" });
+  api.createEntry({ date: "2026-12-18", work_assignment: "Mine", accomplishments: "Mine", status: "finalized" });
+  expect(api.getDayState("2026-12-16")).toBe("fill");
+  expect(api.getDayState("2026-12-18")).toBe("written");
+  expect(api.getDayState("2026-12-21")).toBe("new");
+
+  const result = api.applyNotes([
+    note("2026-12-16", "API", "- A"),
+    note("2026-12-17", "Other", "- B"),
+    note("2026-12-18", "Other", "- C"),
+    note("2026-12-21", "Docs", "- D"),
+    note("2026-12-21", "Docs", "- E"),
+  ]);
+  expect(result).toEqual({ created: 1, updated: 2, skipped: 1 });
+  const summary = api.getEntries().map((e) => [e.date, e.work_assignment, e.accomplishments, e.status]);
+  expect(summary).toEqual([
+    ["2026-12-21", "Docs", "- D\n- E", "draft"],
+    ["2026-12-18", "Mine", "Mine", "finalized"],
+    ["2026-12-17", "Mine", "- B", "draft"],
+    ["2026-12-16", "API", "- A", "draft"],
+  ]);
+});

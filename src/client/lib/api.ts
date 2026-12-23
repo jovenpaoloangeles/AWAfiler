@@ -1,3 +1,7 @@
+import { mergeByDate, type NoteDraft } from "./paste-notes";
+
+export const GEMINI_MODEL = "gemini-flash-lite-latest";
+
 // ── Data model ──────────────────────────────────────────────
 
 export interface Entry {
@@ -260,6 +264,11 @@ export interface ExportWarnings {
   leave: string[];
 }
 
+/** The entry on a date that pasted notes can add to: the first one with a blank field. */
+function findFillable(entries: Entry[], date: string): Entry | undefined {
+  return entries.find((e) => e.date === date && (isUnfilled(e) || e.work_assignment.trim() === ""));
+}
+
 /** Dates an export should warn about: entries with no accomplishments, and entries on holidays or leave. */
 export function getExportWarnings(entries: Entry[]): ExportWarnings | null {
   const { holidays, leave_dates, wellness_dates } = readData();
@@ -387,6 +396,60 @@ export const api = {
 
     writeData(data);
     return { created, updated };
+  },
+
+  /** What pasted notes would do to a day. */
+  getDayState: (date: string): "new" | "fill" | "written" => {
+    const { entries } = readData();
+    if (!entries.some((e) => e.date === date)) return "new";
+    return findFillable(entries, date) ? "fill" : "written";
+  },
+  /** Save reviewed notes, one entry per date. Fills blank fields only; never replaces text. */
+  applyNotes: (drafts: NoteDraft[]): { created: number; updated: number; skipped: number } => {
+    const data = readData();
+    const now = new Date().toISOString();
+    const result = { created: 0, updated: 0, skipped: 0 };
+
+    for (const { date, work_assignment, accomplishments } of mergeByDate(drafts)) {
+      if (!date) throw new Error("Every included day needs a date.");
+      const existing = findFillable(data.entries, date);
+      if (existing) {
+        const fillsAssignment = existing.work_assignment.trim() === "" && work_assignment.trim() !== "";
+        const fillsAccomplishments = isUnfilled(existing) && accomplishments.trim() !== "";
+        if (!fillsAssignment && !fillsAccomplishments) {
+          result.skipped++;
+          continue;
+        }
+        if (fillsAssignment) existing.work_assignment = work_assignment;
+        if (fillsAccomplishments) {
+          existing.accomplishments = accomplishments;
+          existing.expected_output = accomplishments; // the entry form keeps these two the same
+        }
+        existing.status = existing.status === "planned" && isUnfilled(existing) ? "planned" : "draft";
+        existing.ai_generated = 1;
+        existing.updated_at = now;
+        result.updated++;
+      } else if (data.entries.some((e) => e.date === date)) {
+        result.skipped++;
+      } else {
+        data.entries.push({
+          id: crypto.randomUUID(),
+          expected_output: accomplishments,
+          work_assignment,
+          date,
+          accomplishments,
+          duration_days: 1,
+          status: "draft",
+          ai_generated: 1,
+          created_at: now,
+          updated_at: now,
+        });
+        result.created++;
+      }
+    }
+
+    writeData(data);
+    return result;
   },
 
   // Leave

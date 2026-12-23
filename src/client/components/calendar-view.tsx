@@ -3,6 +3,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Plus,
+  ClipboardPaste,
   Loader2,
   RefreshCw
 } from "lucide-react";
@@ -26,6 +27,7 @@ import { useEntries } from "@/hooks/use-entries";
 import { api, type Entry } from "@/lib/api";
 import { wellnessUsed, wellnessWarnings } from "@/lib/leave";
 import { EntryForm } from "@/components/entry-form";
+import { PasteNotesDialog } from "@/components/paste-notes-dialog";
 import { PeriodStrip } from "@/components/period-strip";
 import { nextBlank, type Period } from "@/lib/period";
 import { ErpSyncDialog } from "@/components/erp-sync-dialog";
@@ -157,6 +159,7 @@ export function CalendarView() {
   const todayStr = formatDateStr(today.getFullYear(), today.getMonth(), today.getDate());
   const [viewYear, setViewYear] = useState(today.getFullYear());
   const [viewMonth, setViewMonth] = useState(today.getMonth());
+  const [pasteOpen, setPasteOpen] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [selectedEntry, setSelectedEntry] = useState<Entry | null>(null);
@@ -409,6 +412,10 @@ export function CalendarView() {
                 Sync ERP
               </Button>
             )}
+            <Button variant="outline" size="sm" onClick={() => setPasteOpen(true)}>
+              <ClipboardPaste className="size-4" />
+              Paste notes
+            </Button>
             <Button size="sm" onClick={handleNewEntry}>
               <Plus className="size-4" />
               New Entry
@@ -632,6 +639,8 @@ export function CalendarView() {
         </div>
         {ERP_ENABLED && <ErpSyncDialog open={syncOpen} onOpenChange={setSyncOpen} />}
         
+        <PasteNotesDialog open={pasteOpen} onOpenChange={setPasteOpen} onSaved={refetch} today={todayStr} />
+
         {/* Entry Form Dialog */}
         <EntryForm
           open={formOpen}
