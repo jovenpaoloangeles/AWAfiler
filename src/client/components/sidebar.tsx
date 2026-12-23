@@ -26,11 +26,13 @@ export function Sidebar({
   onExportExcel,
   onBackupData,
   onRestoreData,
+  backupNote,
 }: {
   onGeneratePdf?: () => void;
   onExportExcel?: () => void;
   onBackupData?: () => void;
   onRestoreData?: () => void;
+  backupNote?: string | null;
 }) {
   return (
     <aside className="flex h-screen w-56 flex-col border-r border-border bg-background">
@@ -96,7 +98,12 @@ export function Sidebar({
           )}
         >
           <HardDriveDownload className="h-4 w-4" />
-          Backup Data
+          <span className="text-left">
+            Backup Data
+            {backupNote && (
+              <span className="block text-xs font-normal text-amber-700 dark:text-amber-400">{backupNote}</span>
+            )}
+          </span>
         </button>
         {/* Restore Data */}
         <button

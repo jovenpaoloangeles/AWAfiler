@@ -11,15 +11,21 @@ import { Settings } from "@/components/settings";
 import { GeneratePdfDialog } from "@/components/generate-pdf-dialog";
 import { ExportExcelDialog } from "@/components/export-excel-dialog";
 import { DamagedDataNotice } from "@/components/recovery";
-import { downloadBackup, pickAndRestore } from "@/lib/backup";
+import { api } from "@/lib/api";
+import { backupReminder, downloadBackup, getLastBackup, pickAndRestore } from "@/lib/backup";
 
 function App() {
   const [pdfDialogOpen, setPdfDialogOpen] = useState(false);
   const [excelDialogOpen, setExcelDialogOpen] = useState(false);
 
+  const [backupNote, setBackupNote] = useState(() =>
+    backupReminder(api.getEntries(), getLastBackup(), new Date())
+  );
+
   const handleBackupData = useCallback(() => {
     try {
       downloadBackup();
+      setBackupNote(null);
       toast.success("Backup created successfully");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to create backup");
@@ -43,6 +49,7 @@ function App() {
             onExportExcel={() => setExcelDialogOpen(true)}
             onBackupData={handleBackupData}
             onRestoreData={handleRestoreData}
+            backupNote={backupNote}
           />
           <main className="flex-1 overflow-auto bg-background p-6">
             <DamagedDataNotice />

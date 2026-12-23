@@ -1,4 +1,4 @@
-import { api, parseBackup } from "@/lib/api";
+import { api, parseBackup, type Entry } from "@/lib/api";
 
 const LAST_BACKUP_KEY = "awafiler-last-backup";
 
@@ -18,6 +18,19 @@ function markBackedUp(): void {
   } catch {
     // Storage is full: only the reminder date is lost, the backup itself is fine.
   }
+}
+
+const REMIND_AFTER_DAYS = 14;
+
+export const getLastBackup = (): string | null => localStorage.getItem(LAST_BACKUP_KEY);
+
+/** A short note when a backup is overdue, or null. */
+export function backupReminder(entries: Entry[], lastBackup: string | null, now: Date): string | null {
+  if (entries.length === 0) return null;
+  const since = lastBackup ?? entries.map((e) => e.created_at).sort()[0];
+  const days = Math.floor((now.getTime() - new Date(since).getTime()) / 86_400_000);
+  if (!(days >= REMIND_AFTER_DAYS)) return null;
+  return lastBackup ? `Last backup: ${days} days ago` : "Never backed up";
 }
 
 /** Download the stored text as is, so it works even when the app can't read it. */
