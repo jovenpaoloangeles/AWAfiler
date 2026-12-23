@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { useEntryMutations } from "@/hooks/use-entries";
+import { useEntries } from "@/hooks/use-entries";
 import {
   STATUS_BADGE_VARIANT,
   STATUS_LABEL,
@@ -32,7 +32,7 @@ interface EntryFormProps {
 }
 
 export function EntryForm({ open, onClose, entry, defaultDate }: EntryFormProps) {
-  const { createEntry, updateEntry } = useEntryMutations();
+  const { createEntry, updateEntry, deleteEntry } = useEntries();
   const formRef = useRef<HTMLFormElement>(null);
 
   const [date, setDate] = useState("");
@@ -85,6 +85,13 @@ export function EntryForm({ open, onClose, entry, defaultDate }: EntryFormProps)
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleDelete = () => {
+    if (!entry || !window.confirm("Delete this entry?")) return;
+    deleteEntry(entry.id);
+    toast.success("Entry deleted");
+    onClose();
   };
 
   const toggleStatus = () => {
@@ -175,6 +182,11 @@ export function EntryForm({ open, onClose, entry, defaultDate }: EntryFormProps)
 
         <SheetFooter>
           <div className="flex gap-2">
+            {entry && (
+              <Button type="button" variant="destructive" onClick={handleDelete}>
+                Delete
+              </Button>
+            )}
             <Button
               type="button"
               variant="outline"

@@ -58,29 +58,3 @@ export function useEntries(params?: EntriesParams) {
   };
 }
 
-/**
- * Standalone mutation functions for entries — no fetch on mount.
- */
-export function useEntryMutations() {
-  const [revision, setRevision] = useState(0);
-
-  const createEntry = useCallback(
-    (data: Partial<Entry>) => {
-      const entry = api.createEntry(data);
-      setRevision((r) => r + 1);
-      return entry;
-    },
-    []
-  );
-
-  const updateEntry = useCallback(
-    (id: string, data: Partial<Entry>) => {
-      const entry = api.updateEntry(id, data);
-      setRevision((r) => r + 1);
-      return entry;
-    },
-    []
-  );
-
-  return { createEntry, updateEntry };
-}
