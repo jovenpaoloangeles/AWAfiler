@@ -178,30 +178,51 @@ describe("wellness leave", () => {
   });
 });
 
-test("applyNotes fills blanks, keeps written text, and merges rows for one date", () => {
-  const note = (date: string, work_assignment: string, accomplishments: string) => ({ date, work_assignment, accomplishments });
-  api.createEntry({ date: "2026-12-16", status: "planned" });
-  api.createEntry({ date: "2026-12-17", work_assignment: "Mine" });
-  api.createEntry({ date: "2026-12-18", work_assignment: "Mine", accomplishments: "Mine", status: "finalized" });
-  expect(api.getDayState("2026-12-16")).toBe("fill");
-  expect(api.getDayState("2026-12-18")).toBe("written");
-  expect(api.getDayState("2026-12-21")).toBe("new");
+describe("notes for review", () => {
+  const note = (date: string | null, work_assignment: string, accomplishments: string) => ({ date, work_assignment, accomplishments });
+  const approve = (...dates: (string | null)[]) =>
+    api.approveReviewNotes(api.getReviewNotes().filter((n) => dates.includes(n.date)).map((n) => n.id));
+  const entries = () => api.getEntries().map((e) => [e.date, e.work_assignment, e.accomplishments, e.status]);
 
-  const result = api.applyNotes([
-    note("2026-12-16", "API", "- A"),
-    note("2026-12-17", "Other", "- B"),
-    note("2026-12-18", "Other", "- C"),
-    note("2026-12-21", "Docs", "- D"),
-    note("2026-12-21", "Docs", "- E"),
-  ]);
-  expect(result).toEqual({ created: 1, updated: 2, skipped: 1 });
-  const summary = api.getEntries().map((e) => [e.date, e.work_assignment, e.accomplishments, e.status]);
-  expect(summary).toEqual([
-    ["2026-12-21", "Docs", "- D\n- E", "draft"],
-    ["2026-12-18", "Mine", "Mine", "finalized"],
-    ["2026-12-17", "Mine", "- B", "draft"],
-    ["2026-12-16", "API", "- A", "draft"],
-  ]);
+  test("notes stay out of entries until approved, one day at a time", () => {
+    api.addReviewNotes([note("2026-12-21", "Docs", "- D"), note("2026-12-22", "API", "- A"), note(null, "X", "- x")]);
+    expect(entries()).toEqual([]);
+    expect(api.getReviewNotes().map((n) => n.date)).toEqual([null, "2026-12-21", "2026-12-22"]);
+    expect(approve("2026-12-21")).toEqual({ created: 1, updated: 0, kept: 0 });
+    expect(entries()).toEqual([["2026-12-21", "Docs", "- D", "draft"]]);
+    expect(approve(null)).toEqual({ created: 0, updated: 0, kept: 0 });
+    expect(api.getReviewNotes().map((n) => n.date)).toEqual([null, "2026-12-22"]);
+  });
+
+  test("approval fills blanks, never replaces text, and keeps notes it couldn't add", () => {
+    api.createEntry({ date: "2026-12-16", status: "planned" });
+    api.createEntry({ date: "2026-12-17", work_assignment: "Mine" });
+    api.createEntry({ date: "2026-12-18", work_assignment: "Mine", accomplishments: "Mine", status: "finalized" });
+    expect(["2026-12-16", "2026-12-18", "2026-12-21"].map(api.getDayState)).toEqual(["fill", "written", "new"]);
+    api.addReviewNotes([note("2026-12-16", "API", "- A"), note("2026-12-17", "Other", "- B"), note("2026-12-18", "Other", "- C")]);
+    expect(approve("2026-12-16", "2026-12-17", "2026-12-18")).toEqual({ created: 0, updated: 2, kept: 1 });
+    expect(entries()).toEqual([
+      ["2026-12-18", "Mine", "Mine", "finalized"],
+      ["2026-12-17", "Mine", "- B", "draft"],
+      ["2026-12-16", "API", "- A", "draft"],
+    ]);
+    expect(api.getReviewNotes().map((n) => n.accomplishments)).toEqual(["- C"]);
+  });
+
+  test("approving one note takes the others for that date with it", () => {
+    api.addReviewNotes([note("2026-12-21", "Docs", "- D"), note(null, "Docs", "- E")]);
+    const [undated, dated] = api.getReviewNotes();
+    api.updateReviewNote(undated.id, { date: "2026-12-21" });
+    api.approveReviewNotes([dated.id]);
+    expect(entries()).toEqual([["2026-12-21", "Docs", "- D\n- E", "draft"]]);
+    expect(api.getReviewNotes()).toEqual([]);
+  });
+
+  test("discard removes only the chosen notes, and backups keep the rest", () => {
+    api.addReviewNotes([note("2026-12-21", "Docs", "- D"), note("2026-12-22", "API", "- A")]);
+    api.discardReviewNotes([api.getReviewNotes()[0].id]);
+    expect(parseBackup(api.getStoredText()).review_notes).toHaveLength(1);
+  });
 });
 
 test("OpenRouter is used when its key is set, with the free router as default", () => {
