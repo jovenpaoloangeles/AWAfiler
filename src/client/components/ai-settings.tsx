@@ -129,11 +129,30 @@ function ModelSelect({ model, onChange }: { model: string; onChange: () => void 
         {group("Free", others.filter((m) => m.free))}
         {group("Paid", others.filter((m) => !m.free))}
       </select>
-      <p className="text-sm text-muted-foreground">
-        {failed
-          ? "Couldn't load the model list. Your saved model still works; reopen Settings to try again."
-          : "The default picks an available free model for each request, so quality and speed can vary."}
-      </p>
+      {failed && (
+        <p className="text-sm text-amber-700 dark:text-amber-400">
+          Couldn't load the model list. Your saved model still works; reopen Settings to try again.
+        </p>
+      )}
+      <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+        <li>
+          <span className="font-medium text-foreground">Daily limit:</span> OpenRouter allows 50 free-model
+          requests a day, or 1,000 if you've bought at least 10 credits.{" "}
+          <a
+            href="https://openrouter.ai/docs/faq"
+            target="_blank"
+            rel="noreferrer"
+            className="underline underline-offset-2 hover:text-foreground"
+          >
+            Check current limits
+          </a>
+        </li>
+        <li>
+          <span className="font-medium text-foreground">Results may vary:</span> Free Models Router can use a
+          different model for each request, so quality and speed can change. Choose a specific model for more
+          consistent results, and always check AI text before you file it.
+        </li>
+      </ul>
     </div>
   );
 }
