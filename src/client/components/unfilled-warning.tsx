@@ -1,5 +1,6 @@
 import { TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import type { ExportWarnings } from "@/lib/api";
 
 /** ["2026-12-09","2026-12-02"] → "Dec 2, Dec 9"; adds years (";"-separated) when the dates span years. */
 export function formatUnfilledDates(dates: string[]): string {
@@ -22,7 +23,7 @@ export function UnfilledWarning({
   onBack,
   onConfirm,
 }: {
-  warnings: { unfilled: string[]; holidays: string[] };
+  warnings: ExportWarnings;
   confirmLabel: string;
   onBack: () => void;
   onConfirm: () => void;
@@ -47,6 +48,15 @@ export function UnfilledWarning({
               <span className="font-medium">{formatUnfilledDates(warnings.holidays)}</span>{" "}
               {warnings.holidays.length === 1 ? "is a holiday" : "are holidays"} but{" "}
               {warnings.holidays.length === 1
+                ? "has an entry. It'll be exported as a work day."
+                : "have entries. They'll be exported as work days."}
+            </p>
+          )}
+          {warnings.leave.length > 0 && (
+            <p>
+              <span className="font-medium">{formatUnfilledDates(warnings.leave)}</span>{" "}
+              {warnings.leave.length === 1 ? "is marked as leave" : "are marked as leave"} but{" "}
+              {warnings.leave.length === 1
                 ? "has an entry. It'll be exported as a work day."
                 : "have entries. They'll be exported as work days."}
             </p>

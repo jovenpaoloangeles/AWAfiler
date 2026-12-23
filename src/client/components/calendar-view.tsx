@@ -24,6 +24,7 @@ import {
 import { toast } from "sonner";
 import { useEntries } from "@/hooks/use-entries";
 import { api, type Entry } from "@/lib/api";
+import { wellnessUsed, wellnessWarnings } from "@/lib/leave";
 import { EntryForm } from "@/components/entry-form";
 import { ErpSyncDialog } from "@/components/erp-sync-dialog";
 
@@ -77,6 +78,9 @@ function getDayBorderClass(border: DayBorder): string {
 
 const LEAVE_CELL_CLASS =
   "border-l-2 border-l-purple-500 bg-[repeating-linear-gradient(135deg,var(--color-purple-50)_0_6px,var(--color-purple-100)_6px_12px)] dark:bg-[repeating-linear-gradient(135deg,transparent_0_6px,color-mix(in_oklab,var(--color-purple-900)_30%,transparent)_6px_12px)]";
+
+const WELLNESS_CELL_CLASS =
+  "border-l-2 border-l-teal-500 bg-[repeating-linear-gradient(135deg,var(--color-teal-50)_0_6px,var(--color-teal-100)_6px_12px)] dark:bg-[repeating-linear-gradient(135deg,transparent_0_6px,color-mix(in_oklab,var(--color-teal-900)_30%,transparent)_6px_12px)]";
 
 const HOLIDAY_CELL_CLASS = "border-l-2 border-l-rose-500 bg-rose-50/60 dark:bg-rose-900/15";
 
@@ -163,7 +167,13 @@ export function CalendarView() {
     end: calendarCells[calendarCells.length - 1].dateStr,
   });
   const [leaveDates, setLeaveDates] = useState(() => new Set(api.getLeaveDates()));
-  const reloadLeave = useCallback(() => setLeaveDates(new Set(api.getLeaveDates())), []);
+  const [wellnessDates, setWellnessDates] = useState(() => api.getWellnessDates());
+  const reloadLeave = useCallback(() => {
+    setLeaveDates(new Set(api.getLeaveDates()));
+    setWellnessDates(api.getWellnessDates());
+  }, []);
+  const wellnessLimit = api.getWellnessLimit();
+  const wellnessCount = wellnessUsed(wellnessDates, viewYear);
 
   const planAwa = useCallback(
     (dateStr: string) => {
@@ -183,9 +193,25 @@ export function CalendarView() {
     [reloadLeave]
   );
 
+  const markWellness = useCallback(
+    (dateStr: string) => {
+      api.addWellnessDate(dateStr);
+      reloadLeave();
+      toast.success(`Wellness leave marked on ${shortDate(dateStr)}`);
+      wellnessWarnings(
+        api.getWellnessDates(),
+        api.getHolidays(),
+        api.getWellnessLimit(),
+        dateStr
+      ).forEach((message) => toast.warning(message));
+    },
+    [reloadLeave]
+  );
+
   const removeLeave = useCallback(
     (dateStr: string) => {
       api.removeLeaveDate(dateStr);
+      api.removeWellnessDate(dateStr);
       reloadLeave();
       toast.success(`Leave removed on ${shortDate(dateStr)}`);
     },
@@ -216,6 +242,7 @@ export function CalendarView() {
   const leaveToPlanned = useCallback(
     (dateStr: string) => {
       api.removeLeaveDate(dateStr);
+      api.removeWellnessDate(dateStr);
       reloadLeave();
       planAwa(dateStr);
     },
@@ -339,6 +366,10 @@ export function CalendarView() {
                 Leave
               </div>
               <div className="flex items-center gap-1.5">
+                <span className="inline-block h-3 w-1 rounded-full bg-teal-500" />
+                Wellness leave
+              </div>
+              <div className="flex items-center gap-1.5">
                 <span className="inline-block h-3 w-1 rounded-full bg-rose-500" />
                 Holiday
               </div>
@@ -356,6 +387,16 @@ export function CalendarView() {
             </Button>
 
           </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-border px-6 py-2 text-sm">
+          <span
+            className={`ml-auto ${
+              wellnessCount > wellnessLimit ? "font-medium text-amber-700 dark:text-amber-400" : "text-muted-foreground"
+            }`}
+          >
+            Wellness leave: {wellnessCount} of {wellnessLimit} used in {viewYear}
+          </span>
         </div>
 
         {/* Calendar Grid */}
@@ -384,13 +425,14 @@ export function CalendarView() {
                 <div className="grid auto-rows-fr grid-cols-7">
                   {calendarCells.map((cell, idx) => {
                     const dayEntries = entriesByDate.get(cell.dateStr) || [];
-                    const isLeave = leaveDates.has(cell.dateStr);
+                    const isWellness = wellnessDates.includes(cell.dateStr);
+                    const isLeave = isWellness || leaveDates.has(cell.dateStr);
                     const holiday = holidays[cell.dateStr];
                     const isTodayCell = isToday(cell.dateStr);
                     const cellClass = `
                           group relative flex min-h-[100px] flex-col border-b border-r border-border p-1
                           ${!cell.isCurrentMonth ? "bg-muted/30" : ""}
-                          ${isLeave ? LEAVE_CELL_CLASS : holiday ? HOLIDAY_CELL_CLASS : getDayBorderClass(getDayBorder(dayEntries))}
+                          ${isWellness ? WELLNESS_CELL_CLASS : isLeave ? LEAVE_CELL_CLASS : holiday ? HOLIDAY_CELL_CLASS : getDayBorderClass(getDayBorder(dayEntries))}
                           cursor-pointer text-left transition-colors hover:bg-muted/50
                         `;
 
@@ -417,8 +459,14 @@ export function CalendarView() {
                             </div>
                           )}
                           {isLeave && (
-                            <div className="truncate rounded bg-purple-100 px-1 py-0.5 text-[11px] leading-tight text-purple-800 dark:bg-purple-900/30 dark:text-purple-300">
-                              Leave
+                            <div
+                              className={`truncate rounded px-1 py-0.5 text-[11px] leading-tight ${
+                                isWellness
+                                  ? "bg-teal-100 text-teal-800 dark:bg-teal-900/30 dark:text-teal-300"
+                                  : "bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300"
+                              }`}
+                            >
+                              {isWellness ? "Wellness leave" : "Leave"}
                             </div>
                           )}
                           {dayEntries.slice(0, 2).map((entry) => (
@@ -483,7 +531,7 @@ export function CalendarView() {
                         >
                           {inner}
                         </DropdownMenuTrigger>
-                        <DropdownMenuContent className="w-44">
+                        <DropdownMenuContent className="w-56">
                           {holiday && (
                             <DropdownMenuItem onClick={() => removeHoliday(cell.dateStr)}>
                               <Swatch className="bg-rose-500" />
@@ -493,9 +541,20 @@ export function CalendarView() {
                           {isLeave ? (
                             <>
                               <DropdownMenuItem onClick={() => removeLeave(cell.dateStr)}>
-                                <Swatch className="bg-purple-500" />
-                                Remove leave
+                                <Swatch className={isWellness ? "bg-teal-500" : "bg-purple-500"} />
+                                {isWellness ? "Remove wellness leave" : "Remove leave"}
                               </DropdownMenuItem>
+                              {isWellness ? (
+                                <DropdownMenuItem onClick={() => markLeave(cell.dateStr)}>
+                                  <Swatch className="bg-purple-500" />
+                                  Change to regular leave
+                                </DropdownMenuItem>
+                              ) : (
+                                <DropdownMenuItem onClick={() => markWellness(cell.dateStr)}>
+                                  <Swatch className="bg-teal-500" />
+                                  Change to wellness leave
+                                </DropdownMenuItem>
+                              )}
                               <DropdownMenuItem onClick={() => leaveToPlanned(cell.dateStr)}>
                                 <Swatch className="bg-amber-500" />
                                 Change to planned AWA
@@ -510,6 +569,10 @@ export function CalendarView() {
                               <DropdownMenuItem onClick={() => markLeave(cell.dateStr)}>
                                 <Swatch className="bg-purple-500" />
                                 Mark leave
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onClick={() => markWellness(cell.dateStr)}>
+                                <Swatch className="bg-teal-500" />
+                                Mark wellness leave
                               </DropdownMenuItem>
                               {!holiday && (
                                 <DropdownMenuItem onClick={() => markHoliday(cell.dateStr)}>

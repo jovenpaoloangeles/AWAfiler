@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
+import { toast } from "sonner";
 import { api } from "@/lib/api";
 
 export function Settings() {
@@ -23,6 +24,17 @@ export function Settings() {
   const [showApiKey, setShowApiKey] = useState(false);
   const [savingKey, setSavingKey] = useState(false);
   const [savedKey, setSavedKey] = useState(false);
+  const [wellnessLimit, setWellnessLimit] = useState(() => String(api.getWellnessLimit()));
+
+  const handleSaveLeave = (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      api.setWellnessLimit(Number(wellnessLimit));
+      toast.success("Leave settings saved");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save leave settings");
+    }
+  };
 
   useEffect(() => {
     const profile = api.getProfile();
@@ -151,6 +163,33 @@ export function Settings() {
               <Save className="size-4" />
             )}
             {saving ? "Saving..." : saved ? "Saved" : "Save"}
+          </Button>
+        </form>
+
+        {/* Leave Section */}
+        <Separator className="my-8" />
+
+        <form onSubmit={handleSaveLeave} className="space-y-4">
+          <h2 className="text-lg font-semibold">Leave</h2>
+          <div className="space-y-1.5">
+            <Label htmlFor="wellness-limit">Wellness leave days per year</Label>
+            <Input
+              id="wellness-limit"
+              type="number"
+              min={0}
+              step={1}
+              value={wellnessLimit}
+              onChange={(e) => setWellnessLimit(e.target.value)}
+              className="w-28"
+              required
+            />
+            <p className="text-sm text-muted-foreground">
+              The calendar warns you when you go over this. Regular leave doesn't count toward it.
+            </p>
+          </div>
+          <Button type="submit">
+            <Save className="size-4" />
+            Save
           </Button>
         </form>
 

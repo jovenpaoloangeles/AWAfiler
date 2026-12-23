@@ -54,6 +54,10 @@ interface AppData {
   entries: Entry[];
   /** Leave days (YYYY-MM-DD). Kept apart from entries so exports never see them. */
   leave_dates: string[];
+  /** Wellness leave days (YYYY-MM-DD). A day is in this list or leave_dates, never both. */
+  wellness_dates: string[];
+  /** Wellness leave days allowed per calendar year. */
+  wellness_leave_limit: number;
   /** Holidays (YYYY-MM-DD → name). Seeded with PH_HOLIDAYS; user can add/remove. */
   holidays: Record<string, string>;
   context_documents: Array<{
@@ -109,6 +113,8 @@ export const PH_HOLIDAYS: Record<string, string> = {
   "2027-12-31": "Last Day of the Year",
 };
 
+const DEFAULT_WELLNESS_LIMIT = 5;
+
 const STORAGE_KEY = "awafiler-data";
 const DAMAGED_KEY = "awafiler-data-damaged";
 const PREVIOUS_KEY = "awafiler-data-previous";
@@ -127,6 +133,8 @@ function createEmptyData(): AppData {
     },
     entries: [],
     leave_dates: [],
+    wellness_dates: [],
+    wellness_leave_limit: DEFAULT_WELLNESS_LIMIT,
     holidays: { ...PH_HOLIDAYS },
     context_documents: [],
   };
@@ -137,6 +145,8 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 const isStringArray = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === "string");
 const hasStrings = (v: unknown, keys: string[]) =>
   isObject(v) && keys.every((k) => typeof v[k] === "string");
+
+const isWellnessLimit = (v: unknown) => Number.isInteger(v) && (v as number) >= 0;
 
 /** Checks everything the screens rely on. Fields added after the first release may be missing. */
 function isAppData(d: unknown): d is AppData {
@@ -153,6 +163,8 @@ function isAppData(d: unknown): d is AppData {
     Array.isArray(d.context_documents) &&
     d.context_documents.every((c) => hasStrings(c, ["id", "title", "content", "type", "created_at"])) &&
     (d.leave_dates === undefined || isStringArray(d.leave_dates)) &&
+    (d.wellness_dates === undefined || isStringArray(d.wellness_dates)) &&
+    (d.wellness_leave_limit === undefined || isWellnessLimit(d.wellness_leave_limit)) &&
     (d.holidays === undefined ||
       (isObject(d.holidays) && Object.values(d.holidays).every((v) => typeof v === "string")))
   );
@@ -168,6 +180,8 @@ function parseData(text: string): AppData | null {
   }
   if (!isAppData(parsed)) return null;
   parsed.leave_dates ??= []; // data saved before leave planning existed
+  parsed.wellness_dates ??= []; // data saved before wellness leave existed
+  parsed.wellness_leave_limit ??= DEFAULT_WELLNESS_LIMIT;
   parsed.holidays ??= { ...PH_HOLIDAYS }; // data saved before holidays existed
   return parsed;
 }
@@ -240,12 +254,22 @@ export function isUnfilled(entry: Entry): boolean {
   return entry.accomplishments.trim() === "";
 }
 
-/** Dates an export should warn about: entries with no accomplishments, and entries on holidays. */
-export function getExportWarnings(entries: Entry[]): { unfilled: string[]; holidays: string[] } | null {
-  const holidays = readData().holidays;
+export interface ExportWarnings {
+  unfilled: string[];
+  holidays: string[];
+  leave: string[];
+}
+
+/** Dates an export should warn about: entries with no accomplishments, and entries on holidays or leave. */
+export function getExportWarnings(entries: Entry[]): ExportWarnings | null {
+  const { holidays, leave_dates, wellness_dates } = readData();
+  const leaveDays = new Set([...leave_dates, ...wellness_dates]);
   const unfilled = entries.filter(isUnfilled).map((e) => e.date);
   const onHoliday = [...new Set(entries.filter((e) => holidays[e.date]).map((e) => e.date))];
-  return unfilled.length || onHoliday.length ? { unfilled, holidays: onHoliday } : null;
+  const onLeave = [...new Set(entries.filter((e) => leaveDays.has(e.date)).map((e) => e.date))];
+  return unfilled.length || onHoliday.length || onLeave.length
+    ? { unfilled, holidays: onHoliday, leave: onLeave }
+    : null;
 }
 
 /** A planned day becomes a draft once its accomplishments are written. */
@@ -370,11 +394,33 @@ export const api = {
   addLeaveDate: (date: string): void => {
     const data = readData();
     if (!data.leave_dates.includes(date)) data.leave_dates.push(date);
+    data.wellness_dates = data.wellness_dates.filter((d) => d !== date);
     writeData(data);
   },
   removeLeaveDate: (date: string): void => {
     const data = readData();
     data.leave_dates = data.leave_dates.filter((d) => d !== date);
+    writeData(data);
+  },
+
+  // Wellness leave
+  getWellnessDates: (): string[] => [...readData().wellness_dates].sort(),
+  addWellnessDate: (date: string): void => {
+    const data = readData();
+    if (!data.wellness_dates.includes(date)) data.wellness_dates.push(date);
+    data.leave_dates = data.leave_dates.filter((d) => d !== date);
+    writeData(data);
+  },
+  removeWellnessDate: (date: string): void => {
+    const data = readData();
+    data.wellness_dates = data.wellness_dates.filter((d) => d !== date);
+    writeData(data);
+  },
+  getWellnessLimit: (): number => readData().wellness_leave_limit,
+  setWellnessLimit: (limit: number): void => {
+    if (!isWellnessLimit(limit)) throw new Error("Enter a whole number, 0 or higher.");
+    const data = readData();
+    data.wellness_leave_limit = limit;
     writeData(data);
   },
 

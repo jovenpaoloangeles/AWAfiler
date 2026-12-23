@@ -94,7 +94,7 @@ test("getExportWarnings flags unfilled and holiday entries", () => {
   const a = api.createEntry({ date: "2026-12-25", status: "planned" });
   const b = { ...a, date: "2026-12-28", accomplishments: "Did X" };
   expect(getExportWarnings([b])).toBeNull();
-  expect(getExportWarnings([a, b])).toEqual({ unfilled: ["2026-12-25"], holidays: ["2026-12-25"] });
+  expect(getExportWarnings([a, b])).toEqual({ unfilled: ["2026-12-25"], holidays: ["2026-12-25"], leave: [] });
 });
 
 describe("data safety", () => {
@@ -138,5 +138,42 @@ describe("data safety", () => {
     };
     expect(() => api.restoreData({ ...data, entries: [] })).toThrow("unchanged");
     expect(localStorage.getItem(KEY)).toBe(before);
+  });
+});
+
+test("getExportWarnings flags entries on either kind of leave", () => {
+  const a = api.createEntry({ date: "2026-12-21", accomplishments: "Did X" });
+  const b = api.createEntry({ date: "2026-12-22", accomplishments: "Did Y" });
+  api.addLeaveDate("2026-12-21");
+  api.addWellnessDate("2026-12-22");
+  expect(getExportWarnings([a, b])).toEqual({
+    unfilled: [],
+    holidays: [],
+    leave: ["2026-12-21", "2026-12-22"],
+  });
+});
+
+describe("wellness leave", () => {
+  test("old data gets no wellness days and a limit of 5", () => {
+    localStorage.setItem(
+      "awafiler-data",
+      JSON.stringify({ version: 1, profile: {}, entries: [], context_documents: [] })
+    );
+    expect(api.getWellnessDates()).toEqual([]);
+    expect(api.getWellnessLimit()).toBe(5);
+  });
+
+  test("a day is only one kind of leave", () => {
+    api.addLeaveDate("2026-12-21");
+    api.addWellnessDate("2026-12-21");
+    expect([api.getLeaveDates(), api.getWellnessDates()]).toEqual([[], ["2026-12-21"]]);
+    api.addLeaveDate("2026-12-21");
+    expect([api.getLeaveDates(), api.getWellnessDates()]).toEqual([["2026-12-21"], []]);
+  });
+
+  test("the limit must be a whole number, 0 or higher", () => {
+    api.setWellnessLimit(0);
+    for (const bad of [-1, 2.5, NaN]) expect(() => api.setWellnessLimit(bad)).toThrow();
+    expect(api.getWellnessLimit()).toBe(0);
   });
 });
